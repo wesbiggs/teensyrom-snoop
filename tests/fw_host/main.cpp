@@ -121,7 +121,7 @@ bool GetUInt(uint32_t *InVal, uint8_t NumBytes)
    return true;
 }
 
-// The USB audio driver (src/USBHost_t36/USBAudioOut.h on the Teensy) as far as the glue uses it: a device can be
+// The USB audio driver (MinimalBoot/Common/USBHost_t36/USBAudioOut.h on the Teensy) as far as the glue uses it: a device can be
 // "plugged in", and Frame() asks the glue's fill function for one 1 ms packet as the USBHS interrupt would.
 #define SNOOP_AUDIO_STUB
 #include "../../firmware/usbhost/isoaudio.c"

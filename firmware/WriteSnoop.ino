@@ -90,7 +90,7 @@ void (*SnoopSidSink)(const short *Samples, int n) = NULL;   // a copy of the sam
 // 48 every 1 ms frame once SnoopSidMs are buffered (the latency, settable in the audio command).  The snoop
 // timeline counts C64 cycles from the Teensy's cycle counter and the USB frames run on the same crystal, so the
 // two rates are the same and nothing is resampled.  After a stall the ring trims back to the target (isoaudio.h).
-#include "src/USBHost_t36/isoaudio.h"
+#include "MinimalBoot/Common/USBHost_t36/isoaudio.h"
 #define SnoopSidRingSize 8192                // samples: 170 ms, 16 KB in RAM2
 DMAMEM int16_t SnoopSidRingBuf[SnoopSidRingSize];
 isoaudio_ring_t SnoopSidRing;
@@ -182,15 +182,15 @@ FLASHMEM bool SnoopGetByte(uint8_t *b)
 
 #ifndef SnoopNoAudio
 // The USB audio dongle on the host port (0.9-sn8, phase 2 step 3, docs/USB-AUDIO.md).  USBAudioOut (in
-// src/USBHost_t36, with isochronous OUT added to ehci.cpp) claims a USB Audio Class 1 device that takes 16-bit
+// MinimalBoot/Common/USBHost_t36, with isochronous OUT added to ehci.cpp) claims a USB Audio Class 1 device that takes 16-bit
 // stereo at 48 kHz, and streams whatever SnoopAudioFill gives it: 48 stereo frames (192 bytes) every 1 ms frame,
 // asked for in the USBHS interrupt (below phi2's priority) a few frames ahead.  The source is silence, or the
 // 1 kHz test tone, or (0.9-sn11, phase 2 step 4, an image with reSID) the SID emulator through SnoopSidRing,
 // switched by command 64 53 03.
 #ifndef SNOOP_AUDIO_STUB   // tests/fw_host brings a stand-in
-#include "src/USBHost_t36/USBAudioOut.h"
+#include "MinimalBoot/Common/USBHost_t36/USBAudioOut.h"
 #else
-#include "src/USBHost_t36/isoaudio.h"
+#include "MinimalBoot/Common/USBHost_t36/isoaudio.h"
 #endif
 #define SnoopAudioRate  48000
 #define SnoopToneHz     1000

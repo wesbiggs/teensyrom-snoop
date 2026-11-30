@@ -23,7 +23,7 @@ for p in "$@"; do P=$(cd "$(dirname "$p")" && pwd)/$(basename "$p"); git -C "$T"
 [ $# -eq 0 ] || ! git -C "$T" diff --quiet || { echo "$NAME: the patches changed nothing"; exit 1; }
 S=$T/Source/Teensy
 python3 "$HERE/merge.py" "$S" "$S/merged.cpp" >/dev/null
-INC="-I$H/cores/teensy4 -I$HERE/stub -I$S -I$S/src/USBHost_t36 -I$S/src/PN532"
+INC="-I$H/cores/teensy4 -I$HERE/stub -I$S -I$S/MinimalBoot/Common/USBHost_t36 -I$S/src/PN532"
 for l in SD/src SdFat/src SPI FNET/src NativeEthernet/src EEPROM Time CRC32/src; do INC="$INC -I$H/libs/$l"; done
 arm-none-eabi-g++ -c -O2 -g -mthumb -mcpu=cortex-m7 -mfloat-abi=hard -mfpu=fpv5-d16 \
   -D__IMXRT1062__ -DTEENSYDUINO=161 -DARDUINO_TEENSY41 -DARDUINO=10819 -DF_CPU=600000000 \

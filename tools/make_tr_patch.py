@@ -16,7 +16,8 @@ small edits that each assert on upstream's text:
                    audio dongle in, that interrupt runs flash code every 1 ms and faulted the copy
 
 and, for the USB audio dongle on the host port (phase 2 step 3), copies firmware/usbhost/ to
-Source/Teensy/src/USBHost_t36/ (USBAudioOut, isochronous.h, isoaudio.{h,c}) and edits the vendored library:
+Source/Teensy/MinimalBoot/Common/USBHost_t36/ (USBAudioOut, isochronous.h, isoaudio.{h,c}; one-line wrappers for
+the .cpp/.c in Source/Teensy/src/USBHost_t36/, like upstream's) and edits the vendored library:
 
   ehci.cpp         include isochronous.h; the siTD refill in isr(); add_qh_to_periodic_schedule steps past
                    siTDs (its TODO); the isochronous OUT engine (firmware/usbhost/ehci_iso.inc) at the end
@@ -49,8 +50,10 @@ def edit(tree, rel, old, new, count=1):
         fh.write(s.replace(old, new))
 
 
-UH = f"{T}/src/USBHost_t36"
+UH = f"{T}/MinimalBoot/Common/USBHost_t36"  # the vendored library (upstream moved it here from src/ in b137dfd5)
+UW = f"{T}/src/USBHost_t36"                 # one-line wrappers: Arduino compiles only the sketch root and src/
 USBHOST_FILES = ("USBAudioOut.h", "USBAudioOut.cpp", "isochronous.h", "isoaudio.h", "isoaudio.c")
+USBHOST_WRAPPED = ("USBAudioOut.cpp", "isoaudio.c")
 
 
 def usbhost_edits(tree):
@@ -125,6 +128,10 @@ def main():
             shutil.copy(os.path.join(ROOT, "firmware", f), os.path.join(tree, T, f))
         for f in USBHOST_FILES:
             shutil.copy(os.path.join(ROOT, "firmware", "usbhost", f), os.path.join(tree, UH, f))
+        for f in USBHOST_WRAPPED:
+            with open(os.path.join(tree, UW, f), "w", newline="") as fh:
+                fh.write("// Compiles the vendored USBHost_t36; see MinimalBoot/Common/USBHost_t36/README.md\n"
+                         f'#include "../../MinimalBoot/Common/USBHost_t36/{f}"\n')
 
         edit(tree, f"{T}/TeensyROM.h",
              "   #define FeatTCPListen //Enable TCP Listen capability for remote commands\n",

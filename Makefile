@@ -24,11 +24,12 @@ check-cxx: | build
 build/inc/snoop: | build
 	mkdir -p build/inc && ln -sfn ../../core build/inc/snoop
 
-# the glue includes the USB audio header from the tree's src/USBHost_t36/ (firmware/usbhost/ here)
-build/inc/src/USBHost_t36: | build
-	mkdir -p build/inc/src && ln -sfn ../../../firmware/usbhost build/inc/src/USBHost_t36
+# the glue includes the USB audio header from the tree's MinimalBoot/Common/USBHost_t36/ (firmware/usbhost/ here)
+UH_INC = build/inc/MinimalBoot/Common/USBHost_t36
+$(UH_INC): | build
+	mkdir -p build/inc/MinimalBoot/Common && ln -sfn ../../../../firmware/usbhost $(UH_INC)
 
-test-fw: | build/inc/snoop build/inc/src/USBHost_t36
+test-fw: | build/inc/snoop $(UH_INC)
 	$(CXX) -std=gnu++17 -Wall -Wextra -Werror -Ibuild/inc -o build/fw_host tests/fw_host/main.cpp
 	./build/fw_host
 	$(PYTHON) -m unittest -v tests/test_fw.py
@@ -48,7 +49,7 @@ ifeq ($(RESID_SRC),)
 test-sid:
 	@echo "test-sid: skipped (no build/resid: make resid)"
 else
-test-sid: $(RESID_OBJ) | build/inc/snoop build/inc/src/USBHost_t36
+test-sid: $(RESID_OBJ) | build/inc/snoop $(UH_INC)
 	$(CXX) -std=gnu++17 -O2 -Wall -Wextra -Werror -Ibuild/inc -isystem build/resid -DSNOOP_RESID_H='"sid.h"' \
 	  -o build/fw_host_sid tests/fw_host/main.cpp $(RESID_OBJ)
 	./build/fw_host_sid

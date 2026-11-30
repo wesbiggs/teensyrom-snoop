@@ -139,7 +139,7 @@ the emulator to each write's cycle and write the register. That is what `host/si
 ## Step 3 in 0.9-sn8
 
 All of it is MIT and in the plain patch (no reSID needed). The sources are in `firmware/usbhost/`; `tools/make_tr_patch.py`
-copies them to the tree's `Source/Teensy/src/USBHost_t36/` and edits `ehci.cpp` there (teensyrom-vdrive's patch does not
+copies them to the tree's `Source/Teensy/MinimalBoot/Common/USBHost_t36/` (sn13 on; `src/USBHost_t36/` before, plus one-line wrappers there) and edits `ehci.cpp` there (teensyrom-vdrive's patch does not
 touch the library).
 
 * **Isochronous OUT (`ehci.cpp`, `isochronous.h`).** One siTD for each of the 32 slots of the periodic frame list, linked

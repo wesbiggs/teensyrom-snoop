@@ -20,7 +20,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
   shown at the top of the TR menu. **Bump `firmware/SNREV` on any commit that changes firmware behaviour** (`core/`,
   `firmware/`, the patch edits). Keep the stamp out of the patch: teensyrom-vdrive's patch edits the same line.
 * The USB audio driver (phase 2 step 3) lives in `firmware/usbhost/`: `make_tr_patch.py` copies `USBAudioOut.{h,cpp}`,
-  `isochronous.h`, `isoaudio.{h,c}` to the tree's `src/USBHost_t36/` and appends `ehci_iso.inc` to `ehci.cpp` (plus the
+  `isochronous.h`, `isoaudio.{h,c}` to the tree's `MinimalBoot/Common/USBHost_t36/` (wrappers for the .cpp/.c in `src/USBHost_t36/`) and appends `ehci_iso.inc` to `ehci.cpp` (plus the
   include, the refill call in `isr()` and the siTD skip in `add_qh_to_periodic_schedule`). The USBHS interrupt keeps its
   default priority (below phi2); mask only `IRQ_USBHS`, never all interrupts. siTDs stay in DTCM (the QH code writes
   their link word); packet buffers are RAM2 and must be flushed. `isoaudio.c` is portable C (host-tested via ctypes).
@@ -42,7 +42,9 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 
 ## Status
 Builds with Teensyduino 1.61 in CI (the `firmware` job uploads the `.hex`; pjrc.com is not reachable from the cloud
-container, so build there or with `tools/armcheck`). Upstream base `6518b966`, the same as teensyrom-vdrive 0.9.0.45.
+container, so build there or with `tools/armcheck`). Upstream base `3f55a87b` (0.9.0.1; from sn13, was `6518b966`, teensyrom-vdrive 0.9.0.45's). Upstream's own debug
+`SnoopHot`/`SnoopTap` (DbgSnoopTap, off by default) clash with ours: don't build both.
+0.9.0.1-sn13r: the rebase onto `3f55a87b` (USBHost_t36 moved to `MinimalBoot/Common/`), built locally, not yet on hardware.
 **0.9-sn1 works on hardware** (owner, TCP and USB serial), but USB serial glitched cartridge games: every USB
 transfer in the Teensy core runs with all interrupts off. 0.9-sn2 batches USB sends (20 ms): Ms. Pac-Man still
 misbehaves on USB (owner), cause not settled. 0.9-sn3: Nagle batching on TCP, late phi2 interrupts counted (STATUS v3,
