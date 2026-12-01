@@ -147,6 +147,8 @@ instruction-for-instruction sn16's (GCC reorders RAM1 functions on any change; s
 while c64cast's tempo follow retuned (s 1.0 -> 0.984: its NMI sample drain slowed).** Suspected: the report after each
 locked slice of `WriteC64Spans` (flash code) delayed the main loop's re-arm past the next NMI sample store (~125 us at
 8 kHz), so slices started unlocked and halted the NMI. 0.9.0.1-sn20r reports a locked `WriteC64Spans` once, after its
-last slice (one stamp for all of it). **Keep thread-mode work out of the locked slice loop too.** Not yet on hardware.
+last slice (one stamp for all of it). **Keep thread-mode work out of the locked slice loop too.** **sn20r on hardware
+(owner, 2026-12-01): no robot audio, no retunes**; c64cast engaged the Mahoney 8-bit setup with the reSID table, and it
+sounds little different from the 4-bit DAC: reSID 0.16's 6581 ladder gives only 58 distinct levels (4.58 effective bits).
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.
