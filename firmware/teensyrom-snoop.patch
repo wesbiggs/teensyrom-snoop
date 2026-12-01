@@ -1236,10 +1236,10 @@ index 0000000..0555a91
 +#endif
 diff --git a/Source/Teensy/WriteSnoop.ino b/Source/Teensy/WriteSnoop.ino
 new file mode 100644
-index 0000000..d3cb1b5
+index 0000000..8bc5a69
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.ino
-@@ -0,0 +1,563 @@
+@@ -0,0 +1,624 @@
 +// teensyrom-snoop: the main-loop half.  Command 0x6453 from the USB serial or TCP channel, and
 +// SnoopService() from loop().  Protocol: docs/PROTOCOL.md in teensyrom-snoop.
 +
@@ -1249,6 +1249,10 @@ index 0000000..d3cb1b5
 +
 +bool SnoopReady = false;
 +bool SnoopDtrAtStart = false;   // a USB serial run whose host had DTR up: stop when it drops (port closed)
++// The running capture is the dongle's own, started by SnoopAutoService: no channel, its frames dropped.
++// (No "(FunctionName)" on a declaration's line: the sketch preprocessor takes that for a function pointer and
++// puts every prototype above it, ahead of the types they use.)
++bool SnoopLocal = false;
 +
 +// Sending in batches.  Every USB transfer the Teensy core starts (schedule_transfer in usb.c) runs with
 +// all interrupts off, the phi2 ISR included, and a small write starts one of its own.  Streaming in small
@@ -1342,6 +1346,11 @@ index 0000000..d3cb1b5
 +volatile uint32_t SnoopSidUnderruns = 0;
 +uint32_t SnoopSidLowReport = 0xFFFFFFFFu;
 +uint32_t SnoopSidSeenUnder = 0, SnoopSidSeenTrim = 0;
++// The dongle plays the SID on its own (0.9-sn14r): while a USB audio device is attached and no host capture runs,
++// SnoopAutoService runs a capture of $D400-$D41C with no channel, so the dongle plays whatever the C64's SID does
++// with no computer involved.  A host's start takes over from it; when that run ends, the next check starts it again.
++// Audio mode 0 or 1 switches it off (until mode 3 or a restart), mode 3 back on.
++bool SnoopAuto = true;
 +
 +FLASHMEM void SnoopSidCountsReset()
 +{
@@ -1522,7 +1531,7 @@ index 0000000..d3cb1b5
 +#ifdef SNOOP_RESID_H
 +   if (SnoopAudioSource == SnoopSidSource)
 +      Out->printf(PSTR("Snoop audio: SID (reSID 6581), %u ms buffer%s; "), SnoopSidMs,
-+                  SnoopState.running ? PSTR("") : PSTR(", no capture running"));
++                  SnoopLocal ? PSTR(", playing on its own") : SnoopState.running ? PSTR("") : PSTR(", no capture running"));
 +   else
 +#endif
 +   Out->printf(PSTR("Snoop audio: %s; "), SnoopAudioSource == SnoopToneSource ? PSTR("tone 1000 Hz") : PSTR("silence"));
@@ -1572,6 +1581,26 @@ index 0000000..d3cb1b5
 +   Out->printf(PSTR("\n"));
 +}
 +
++#ifdef SNOOP_RESID_H
++// The dongle's source to the SID emulator with Ms of buffer (clamped).  The ring starts again on a change.
++FLASHMEM void SnoopAudioSid(uint8_t Ms)
++{
++   if (Ms == 0) Ms = SnoopSidDefaultMs;
++   if (Ms < SnoopSidMinMs) Ms = SnoopSidMinMs;
++   if (Ms > SnoopSidMaxMs) Ms = SnoopSidMaxMs;
++   if (SnoopAudioSource == SnoopSidSource && Ms == SnoopSidMs) return;
++   SnoopAudioSource = NULL;
++   const uint32_t Target = (uint32_t)Ms * (SnoopAudioRate / 1000);
++   isoaudio_ring_init(&SnoopSidRing, SnoopSidRingBuf, SnoopSidRingSize, Target,
++                      Target + (Target > 960 ? Target : 960));   // trim above target + max(target, 20 ms)
++   SnoopSidCountsReset();
++   SnoopSidMs = Ms;
++   SnoopSidFeed = true;
++   SNOOP_BARRIER();
++   SnoopAudioSource = SnoopSidSource;
++}
++#endif
++
 +// 64 53 03 mode: 0 silence, 1 the test tone, 2 only report, 3 ms: the SID emulator with ms of buffer (0 = 10).
 +// The USB interrupt cannot be inside a source while this runs (it preempts the loop, not the other way round),
 +// so each source is set up while the pointer is elsewhere and switched in with one store.
@@ -1596,23 +1625,10 @@ index 0000000..d3cb1b5
 +#else
 +   if (Mode == 3)
 +   {
-+      if (Ms == 0) Ms = SnoopSidDefaultMs;
-+      if (Ms < SnoopSidMinMs) Ms = SnoopSidMinMs;
-+      if (Ms > SnoopSidMaxMs) Ms = SnoopSidMaxMs;
-+      if (SnoopAudioSource != SnoopSidSource || Ms != SnoopSidMs)
-+      {
-+         SnoopAudioSource = NULL;
-+         const uint32_t Target = (uint32_t)Ms * (SnoopAudioRate / 1000);
-+         isoaudio_ring_init(&SnoopSidRing, SnoopSidRingBuf, SnoopSidRingSize, Target,
-+                            Target + (Target > 960 ? Target : 960));   // trim above target + max(target, 20 ms)
-+         SnoopSidCountsReset();
-+         SnoopSidMs = Ms;
-+         SnoopSidFeed = true;
-+         SNOOP_BARRIER();
-+         SnoopAudioSource = SnoopSidSource;
-+      }
++      SnoopAudioSid(Ms);
++      SnoopAuto = true;
 +   }
-+   if (Mode == 0 || Mode == 1) SnoopSidFeed = false;
++   if (Mode == 0 || Mode == 1) SnoopSidFeed = SnoopAuto = false;   // the dongle's own capture stops on the next check
 +#endif
 +   if (Mode == 0) SnoopAudioSource = NULL;
 +   if (Mode == 1 && SnoopAudioSource != SnoopToneSource)
@@ -1643,6 +1659,7 @@ index 0000000..d3cb1b5
 +         SnoopFlushTo(SnoopOut, 200);
 +      }
 +      SnoopOut = NULL;
++      SnoopLocal = false;
 +      return;
 +   }
 +   if (Op == 2)
@@ -1702,6 +1719,7 @@ index 0000000..d3cb1b5
 +   }
 +   SendU16(AckToken);     // before HELLO, which the next SnoopService() sends
 +   SnoopOut = CmdChannel;
++   SnoopLocal = false;    // a host's run replaces the dongle's own
 +   // Only a host that raised DTR can be seen closing the port (pyserial raises it; some
 +   // serial libraries leave it down by default, and then the run goes on until stopped).
 +   SnoopDtrAtStart = (SnoopOut == (Stream *)&Serial) && Serial.dtr();
@@ -1715,6 +1733,41 @@ index 0000000..d3cb1b5
 +   SnoopSidStart();
 +#endif
 +}
++
++#ifdef SNOOP_RESID_H
++// The dongle's own capture (see SnoopAuto): every SnoopAutoEveryMs, start it when a USB audio device is attached
++// and nothing else captures, stop it when the device goes (or SnoopAuto is switched off).  Restarted when the
++// video standard changes under it (PAL/NTSC, rechecked by loop()), so reSID runs on the right clock.
++#define SnoopAutoEveryMs 250
++uint32_t SnoopAutoLastMs = 0;
++FLASHMEM void SnoopAutoService()
++{
++   const uint32_t Now = millis();
++   if (Now - SnoopAutoLastMs < SnoopAutoEveryMs) return;
++   SnoopAutoLastMs = Now;
++   USBAudioOut::Info i;
++   SnoopDongle.info(&i);
++   const bool Want = SnoopAuto && i.attached;
++   if (SnoopLocal && (!Want || SnoopState.phi2_hz != SnoopPhi2Hz()))
++   {
++      snoop_stop(&SnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
++      SnoopFlushTo(NULL, 0);
++      SnoopLocal = false;
++      if (!Want && SnoopAudioSource == SnoopSidSource)
++      {  // unplugged: silence until the next start, which sets the ring up afresh (mode 0/1 chose their own source)
++         SnoopAudioSource = NULL;
++         SnoopSidFeed = false;
++      }
++   }
++   if (!Want || SnoopState.running) return;
++   SnoopSetup();
++   const snoop_range_t Sid = {SnoopSidBase, SnoopSidBase + 0x1C};   // as trsid.py asks
++   if (snoop_start(&SnoopState, &Sid, 1, 0, SnoopPhi2Hz(), F_CPU_ACTUAL, micros(), ARM_DWT_CYCCNT) != 0) return;
++   SnoopLocal = true;
++   SnoopSidStart();
++   SnoopAudioSid(SnoopSidMs);
++}
++#endif
 +
 +#ifdef FeatTCPListen
 +// The data port: accept a client, run the commands it sends (the same 0x64 0x53 ... as on 2112), drop it when
@@ -1759,7 +1812,10 @@ index 0000000..d3cb1b5
 +#ifdef FeatTCPListen
 +   SnoopDataPortService();
 +#endif
-+   if (!SnoopReady || SnoopOut == NULL) return;
++#ifdef SNOOP_RESID_H
++   SnoopAutoService();
++#endif
++   if (!SnoopReady || (SnoopOut == NULL && !SnoopLocal)) return;
 +#ifdef FeatTCPListen
 +   if ((SnoopOut == (Stream *)&tcpClient && !tcpClient.connected()) ||
 +       (SnoopOut == (Stream *)&SnoopClient && !SnoopClient.connected()))
@@ -1784,6 +1840,11 @@ index 0000000..d3cb1b5
 +#ifdef SNOOP_RESID_H
 +   SnoopSidClockTo(SnoopState.c64_time);
 +#endif
++   if (SnoopLocal)
++   {  // nobody reads the dongle's own run: its frames are dropped, and the CPU probe would only stall the loop
++      SnoopState.out_tail = SnoopState.out_head;
++      return;
++   }
 +   const uint32_t Now = millis();
 +   if (Now - SnoopLastProbeMs >= SnoopProbeEveryMs)
 +   {

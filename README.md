@@ -74,10 +74,10 @@ host/trsid.py --replay x.snoop --wav x.wav                      # a recording to
 
 `trsnoop.py` prints one line per block (C64 cycles, seconds, address, bytes) plus HELLO/STATUS/BYE lines.
 
-**A USB audio dongle on the TeensyROM's host port** (0.9-sn8, phase 2; not yet tried on hardware). A USB Audio Class 1
-"USB sound card" stick that takes 16-bit stereo at 48 kHz (synchronous or adaptive, full speed) streams as soon as it is
-plugged in, silence until told otherwise. For now it plays a test tone; phase 2 step 4 will play the SID emulated on the
-TeensyROM:
+**A USB audio dongle on the TeensyROM's host port** (0.9-sn8, phase 2). A USB Audio Class 1 "USB sound card" stick
+that takes 16-bit stereo at 48 kHz (synchronous or adaptive, full speed), plugged straight into the host port (no hub).
+An image with reSID (`-snNr`) plays the C64's SID on it, emulated on the TeensyROM: from 0.9-sn14r **on its own**,
+whenever the dongle is in (no computer needed); before that while `trsid.py --dongle` runs. The test tone and a status:
 
 ```
 host/trsnoop.py --tcp 192.168.1.50 --tone on       # 1 kHz, -12 dBFS, from the dongle's 3.5 mm output
@@ -139,20 +139,20 @@ and `host/trsid.py --tcp 127.0.0.1`.
 git clone https://github.com/SensoriumEmbedded/TeensyROM && cd TeensyROM
 git checkout $(cat ../teensyrom-snoop/firmware/UPSTREAM)
 git apply ../teensyrom-snoop/firmware/teensyrom-snoop.patch
-python3 ../teensyrom-snoop/tools/stamp_version.py .   # TRVersion 0.9.0.1 -> 0.9.0.1-sn13
+python3 ../teensyrom-snoop/tools/stamp_version.py .   # TRVersion 0.9.0.1 -> 0.9.0.1-sn14
 node tools/build-firmware.mjs --target tr-plus      # arduino-cli, teensy:avr@1.61.0, CRC32@2.0.1
 ```
 
-The stamp makes the build obvious: the TR menu's top line reads `TeensyROM+ v0.9.0.1-sn13`, and the hex is
-`TeensyROM+_0.9.0.1-sn13_full.hex`. The number is `firmware/SNREV`. The stamp is a separate step because
+The stamp makes the build obvious: the TR menu's top line reads `TeensyROM+ v0.9.0.1-sn14`, and the hex is
+`TeensyROM+_0.9.0.1-sn14_full.hex`. The number is `firmware/SNREV`. The stamp is a separate step because
 teensyrom-vdrive's patch rewrites the same `TRVersion` line. To add teensyrom-vdrive as well, apply its patch
-too (either order), then stamp: its version replaces upstream's and gets the same suffix (`0.9.0.45-sn13` for 0.9.0.45, made on the old base).
+too (either order), then stamp: its version replaces upstream's and gets the same suffix (`0.9.0.45-sn14` for 0.9.0.45, made on the old base).
 
 From sn8 the patch also adds a USB audio output driver to the vendored USBHost_t36 (`MinimalBoot/Common/USBHost_t36/` from sn13, upstream moved it there) (isochronous OUT in `ehci.cpp`,
 `USBAudioOut`, `isoaudio`); its sources are `firmware/usbhost/` here (docs/USB-AUDIO.md).
 
 The TeensyROM's host tools read the version with `v[\d.]+` (`tools/lib/trserial.mjs`), so they show the
-part before `-sn13` (`v0.9.0.1`). The menu, the serial banner and the file name show all of it.
+part before `-sn14` (`v0.9.0.1`). The menu, the serial banner and the file name show all of it.
 
 `tools/make_tr_patch.py /path/to/TeensyROM` regenerates the patch after a change to `core/` or
 `firmware/`. It works from `git archive HEAD` of that checkout and asserts on the upstream text it edits.
@@ -203,6 +203,7 @@ the registers `isrPHI2` saves (see the script for the repositories it needs). It
 | Teensyduino build (GCC 11.3, link, size) | **builds** in CI (`TeensyROM+_0.9_full.hex`; main image RAM1 free for locals 75004, padding 26888). `isrPHI2` saves `{r3-r9, sl, fp, lr}` (already every callee-saved register, so the hook cannot add saves); write cycles branch out to the page-map test; `SnoopTap` stores the entry before `head` |
 | USB audio dongle on the host port (0.9-sn8, phase 2 step 3) | host-tested (`make test`: the owner's dongle's descriptors, siTD words, the frame plan, the 1 kHz tone, command `64 53 03`); compiles for the M7 alone and with teensyrom-vdrive in either order, `isrPHI2` and `SnoopTap` the same code as sn7; builds in CI (Teensyduino 1.61), main image RAM1 free for locals 73276 (sn7 74876). On hardware (owner, sn8): claimed and streaming with no errors, but silent; 0.9-sn9 always sends `SET_CUR` of the rate (sn8 skipped it with one rate listed). **sn9 on hardware (owner): the 1 kHz tone plays** with the dongle on the host port, and with Ms. Pac-Man running (179 s, TCP) no phi2 interrupt >250 ns late, no crash, no missed or failed audio frames, CPU free 42.1% (sn6 43.3%); through a USB 2.0 hub (FE1.1s) it streams silently (parked). Unplug and replug: passes. Step 3 done on hardware. sn8/sn9: unplug the dongle before a firmware update from the TR menu (it faults the update; Teensy Loader recovers); 0.9-sn10 masks the USB host interrupt there (on hardware: works) |
 | reSID on the dongle (0.9-sn11r, phase 2 step 4, protocol 7) | host-tested (`make test`, `make resid test-sid`: the dongle's packets equal reSID's output sample for sample); the sn11r image builds with Teensyduino 1.61 (RAM1 free for locals 69116, `isrPHI2` saves unchanged). **On hardware (owner, sn11r, Ms. Pac-Man, 159 s): sounds great**, no phi2 >250 ns late, no crash, reSID 28% of the time; a few ~50 ms main-loop stalls (not audible). 0.9-sn12r: the dongle's buffer per capture and in STATUS (protocol 8, `trsid.py --isr`), not yet on hardware |
+| The dongle plays on its own (0.9-sn14r) | while a USB audio device is attached and no host captures, a capture of `$D400-$D41C` with no channel feeds reSID to the dongle: no computer needed; a host's run takes over, unplugging stops it, audio mode 0/1 switches it off (docs/USB-AUDIO.md, step 5). Host-tested (`make test-sid`). **On hardware (owner, 2026-11-30): works** |
 | Hardware (owner, 2026-11-03, 0.9-sn1) | **works** over TCP and USB serial. TCP over a multi-hop WiFi link gave many late writes at the old 30 ms latency (now 250 ms by default on TCP). USB serial gave ~0 late writes but glitched or crashed cartridge games (Ms. Pac-Man): every USB transfer runs with interrupts off. 0.9-sn2 batches USB sends (20 ms): **Ms. Pac-Man still misbehaves on USB** (owner). 0.9-sn3 on hardware (owner, 2026-11-03): **TCP much better** (late writes in a 30-45 s clip down from thousands, 8000 on one run, to 538, no audible drops). Ms. Pac-Man on USB still crashes; `--isr` over 16 s showed no missed cycles (`>1us` 0), 12 interrupts >250 ns late (8 of them in the second it crashed) and ~265/s small (<250 ns) lateness, ~1500/s during the launch. Next: the same over TCP, the USB cable with no capture, and a capture of an unwritten address |
 
 ### USB serial and cartridge games

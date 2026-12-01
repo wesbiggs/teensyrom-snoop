@@ -16,6 +16,9 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 * After changing `core/` or `firmware/`, run `tools/make_tr_patch.py <TeensyROM checkout at firmware/UPSTREAM>`
   and commit the patch; CI fails when it is stale. Keep the hunks off the lines teensyrom-vdrive's patch edits
   (both must apply in either order; check with `git apply` on a `git archive` tree).
+* In `.ino` files never write `(SomeFunction)` or `&SomeFunction` on a line that declares something, comments
+  included: Arduino's prototype generator takes it for a function pointer and inserts every prototype above that line,
+  ahead of the includes (sn14r: "variable or field 'SetMenu' declared void" in Teensy.ino; host tests don't see it).
 * **Version stamp:** `tools/stamp_version.py <tree>` (after the patches) makes TRVersion `<base>-sn<firmware/SNREV>`,
   shown at the top of the TR menu. **Bump `firmware/SNREV` on any commit that changes firmware behaviour** (`core/`,
   `firmware/`, the patch edits). Keep the stamp out of the patch: teensyrom-vdrive's patch edits the same line.
@@ -113,5 +116,8 @@ output); the r image built locally with Teensyduino 1.61 (RAM1 free 69116, isrPH
 `isoaudio_ring_packet` returns 1 on underrun, the glue counts it while `SnoopState.running`), folded into STATUS
 `audio_low/under/trim` each loop pass (`SnoopSidFold`); `trsid.py --isr` prints them each second. On hardware (owner):
 the stalls come with the .crt starting or during play, not the status queries; accepted as they are.
+0.9.0.1-sn14r: the dongle plays on its own (`SnoopAutoService`, `SnoopLocal`): while a USB audio device is attached and no
+host capture runs, a channel-less capture of `$D400-$D41C` feeds reSID to it; a host's start takes over, unplugging stops it,
+audio mode 0/1 switches it off until mode 3 (owner's request: no computer needed). **On hardware (owner, 2026-11-30): works.**
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.

@@ -230,6 +230,23 @@ touch the library).
 Report the `--audio status` lines (the SID part), the `--isr` lines (late counts, reSID %, CPU free) and anything
 audible (clicks, dropouts, pitch).
 
+## Step 5 in 0.9-sn14r: the dongle plays on its own
+
+* **No computer.** While a USB audio device is attached and no host capture runs, `SnoopAutoService` (every 250 ms from
+  `SnoopService`) starts a capture of `$D400-$D41C` with no channel (`SnoopLocal`: its frames are dropped, no CPU
+  probe) and points the dongle at reSID with the last buffer size (10 ms unless mode 3 set another). Unplugged: the
+  capture stops and the dongle source goes back to silence.
+* **Hosts first.** A host's start replaces it (no BYE to anyone); a stop command from a host stops it, and either way
+  the next check starts it again. During a host capture without `$D400` the dongle holds its last sample.
+* **Off switch.** Audio mode 0 (silence) or 1 (tone) turns it off until mode 3 or a restart (`trsnoop.py --audio off`).
+* **PAL/NTSC.** Restarted when `loop()`'s video standard recheck changes the phi2 clock under it, so reSID runs at
+  the right rate.
+* **Cost.** reSID's ~26-28% of the CPU whenever the dongle is in, menu or not.
+* **Host tests.** `tests/fw_host` section 11 (`make test-sid`): no dongle nothing; plugged, the capture and the
+  sound; a host run takes over and it comes back; NTSC restart; unplugged; tone off, mode 3 on.
+* **On hardware (owner, 2026-11-30): works.** To try: flash sn14r, plug the dongle in, start a SID from the menu: it should play with no
+  client running. `trsnoop.py --tcp <ip> --audio status` reports `playing on its own`.
+
 ## Trying it on hardware (0.9-sn9)
 
 1. **Flash** `TeensyROM+_0.9-sn9_full.hex` (CI's `firmware` artifact, or build it as in the README). The TR menu's top line

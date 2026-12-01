@@ -234,6 +234,9 @@ static void Dump(const char *path, const Stream &s)
 
 int main()
 {
+#ifdef SNOOP_RESID_H
+   SnoopAuto = false;   // the dongle's own capture: section 11; the others plug the dongle in with hosts' runs
+#endif
    tcpClient.assigned = tcpClient.up = true;   // a client on 2112
    // 1. serial: start SID $D400-$D41C, gap 32; a register dump, reads and other writes ignored
    Command(&Serial, {0x64, 0x53, 1, 1, 0x00, 0xD4, 0x1C, 0xD4, 32, 0});
@@ -586,6 +589,75 @@ int main()
       CHECK(SnoopAudioSource == NULL && !SnoopSidFeed);
       SnoopDongle.unplug();
       printf("fw_host: SID to the dongle: %zu samples in %zu packets, equal to reSID's output\n", Played.size(), Played.size() / 48);
+   }
+#endif
+
+#ifdef SNOOP_RESID_H
+   // 11. the dongle plays the SID on its own: a capture with no channel while it is attached and no host captures;
+   //     a host's run takes over and the dongle's comes back after it; unplugged, or audio mode 0/1: stopped
+   {
+      SnoopSidSink = NULL;
+      SnoopState.on_write = NULL;
+      SnoopSidMs = SnoopSidDefaultMs;                   // section 9 left 60 ms (the dongle's own run keeps the last one)
+      auto Wait = [](int ms) { Loop(ms * 2 + 2); };      // Loop: 0.5 ms a pass; the check runs every 250 ms
+      CHECK(!SnoopState.running && SnoopAudioSource == NULL);
+      SnoopAuto = true;
+      Wait(300);
+      CHECK(!SnoopState.running);                       // no dongle: nothing
+      SnoopDongle.plug();
+      Wait(300);
+      CHECK(SnoopState.running && SnoopLocal && SnoopOut == NULL && SnoopAudioSource == SnoopSidSource);
+      CHECK(SnoopState.on_write == SnoopSidWrite && SnoopState.nranges == 1 && SnoopState.ranges[0].first == 0xD400 &&
+            SnoopState.ranges[0].last == 0xD41C && SnoopState.phi2_hz == 985248);
+      const std::vector<std::pair<uint16_t, uint8_t>> Note = {
+         {0xD418, 0x0F}, {0xD405, 0x09}, {0xD406, 0xF0}, {0xD400, 0xD6}, {0xD401, 0x1C}, {0xD404, 0x21}};
+      for (auto &w : Note) { Cycle(w.first, false, w.second); Loop(); }
+      for (int k = 0; k < 40; k++) { ARM_DWT_CYCCNT += 609u * 1000u; Loop(); }   // ~40 ms of C64 time
+      CHECK(SnoopState.out_head == SnoopState.out_tail); // its frames go nowhere
+      int Peak = 0;
+      while (isoaudio_ring_fill(&SnoopSidRing) >= 480 + 48)   // played once the 10 ms target is buffered
+         for (int16_t v : Samples(SnoopDongle.Frame(), 0)) Peak = std::max(Peak, std::abs((int)v));
+      CHECK(Peak > 1000);                               // the sawtooth plays
+      Stream Au;
+      Command(&Au, {0x64, 0x53, 3, 2});
+      CHECK(Text(Au).find("Snoop audio: SID (reSID 6581), 10 ms buffer, playing on its own; 0020:0B21") != std::string::npos);
+      // a host's capture takes over (its own ranges), and when it ends the dongle's own starts again
+      Stream Host;
+      Command(&Host, {0x64, 0x53, 1, 1, 0x20, 0xD0, 0x20, 0xD0, 0, 0});
+      CHECK(SnoopState.running && !SnoopLocal && SnoopOut == &Host && SnoopState.ranges[0].first == 0xD020);
+      Wait(300);
+      CHECK(SnoopOut == &Host && !SnoopLocal);
+      Command(&Host, {0x64, 0x53, 0});
+      CHECK(!SnoopState.running && !SnoopLocal);
+      Wait(300);
+      CHECK(SnoopState.running && SnoopLocal);
+      // the video standard changes (loop() rechecks it): restarted on the NTSC clock
+      IO1[wRegVid_TOD_Clks] = rvtcNTSC;
+      Wait(300);
+      CHECK(SnoopState.running && SnoopLocal && SnoopState.phi2_hz == 1022727);
+      IO1[wRegVid_TOD_Clks] = 0;
+      Wait(300);
+      // unplugged: stopped, silence
+      SnoopDongle.unplug();
+      Wait(300);
+      CHECK(!SnoopState.running && !SnoopLocal && SnoopAudioSource == NULL);
+      // plugged again: on again; the tone switches it off and stays on, mode 3 brings the SID back
+      SnoopDongle.plug();
+      Wait(300);
+      CHECK(SnoopLocal);
+      Command(&Au, {0x64, 0x53, 3, 1});
+      Wait(300);
+      CHECK(!SnoopState.running && !SnoopLocal && SnoopAudioSource == SnoopToneSource);
+      Wait(300);
+      CHECK(!SnoopState.running);
+      Command(&Au, {0x64, 0x53, 3, 3, 0});
+      Wait(300);
+      CHECK(SnoopLocal && SnoopAudioSource == SnoopSidSource);
+      Command(&Au, {0x64, 0x53, 3, 0});
+      Wait(300);
+      CHECK(!SnoopState.running && SnoopAudioSource == NULL);
+      SnoopDongle.unplug();
+      printf("fw_host: the dongle's own capture: on with the dongle, off without it, peak %d\n", Peak);
    }
 #endif
 
