@@ -3,13 +3,13 @@
 # install (pjrc.com is unreachable from some build containers): the Teensy core and libraries from
 # GitHub, Debian/Ubuntu's arm-none-eabi-g++ (GCC 13, not Teensyduino 1.61's 11.3), a rough stand-in for
 # the Arduino sketch merge (merge.py) and a stub Bounce.h.  Compile only, no link; the point is
-# compile errors in the patch and the code GCC makes for isrPHI2 / SnoopTap.
+# compile errors in the patch and the code GCC makes for isrPHI2 / WriteSnoopTap.
 #
 #   tools/armcheck/build.sh <3p dir> <TeensyROM checkout> <name> [patch...]
 #   <3p dir> holds cores/ (PaulStoffregen/cores) and libs/{SD,SdFat,SPI,FNET,NativeEthernet,EEPROM,Time,CRC32}
 #   (PaulStoffregen/SD, PaulStoffregen/SdFat, PaulStoffregen/SPI, vjmuzik/FNET, vjmuzik/NativeEthernet,
 #    PaulStoffregen/EEPROM, PaulStoffregen/Time, bakercp/CRC32).
-# Writes build/armcheck/<name>.o, .log and .isr.s (the disassembly of isrPHI2 and SnoopTap).
+# Writes build/armcheck/<name>.o, .log and .isr.s (the disassembly of isrPHI2 and WriteSnoopTap).
 set -u
 H=$1; TR=$2; NAME=$3; shift 3
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -48,5 +48,5 @@ for f in $(git -C "$T" status --porcelain --untracked-files=all -- Source/Teensy
   echo "$NAME: $f exit $R ($(grep -c 'error:' "$OUT/$NAME-$B.log") errors, $(grep -c 'warning:' "$OUT/$NAME-$B.log") warnings)"
   [ $R -eq 0 ] || exit $R
 done
-arm-none-eabi-objdump -d --no-show-raw-insn -C "$OUT/$NAME.o" | awk '/<(isrPHI2\(\)|SnoopTap\(unsigned short\))>:/{p=1} p{print} p&&/^$/{p=0}' > "$OUT/$NAME.isr.s"
+arm-none-eabi-objdump -d --no-show-raw-insn -C "$OUT/$NAME.o" | awk '/<(isrPHI2\(\)|WriteSnoopTap\(unsigned short\))>:/{p=1} p{print} p&&/^$/{p=0}' > "$OUT/$NAME.isr.s"
 echo "isrPHI2 saves: $(awk '/<isrPHI2\(\)>:/{p=1} p&&/stmdb|push/{print; exit}' "$OUT/$NAME.isr.s" | sed 's/^[^\t]*\t//')"

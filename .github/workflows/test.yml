@@ -84,9 +84,9 @@ jobs:
               echo '```'
               "$OBJDUMP" -d --no-show-raw-insn "$ELF" | awk '/<_Z7isrPHI2v>:/{p=1} p{print; if (++n>90) exit}'
               echo '```'
-              echo '### SnoopTap'
+              echo '### WriteSnoopTap'
               echo '```'
-              "$OBJDUMP" -d --no-show-raw-insn "$ELF" | awk '/<_Z8SnoopTapt>:/{p=1} p{print; if (/^$/) exit}'
+              "$OBJDUMP" -d --no-show-raw-insn "$ELF" | awk '/<_Z13WriteSnoopTapt>:/{p=1} p{print; if (/^$/) exit}'
               echo '```'
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"

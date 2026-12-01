@@ -17,7 +17,7 @@ index dba1d74..a23b641 100644
    flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
  
 diff --git a/Source/Teensy/MinimalBoot/Common/ISRs.c b/Source/Teensy/MinimalBoot/Common/ISRs.c
-index 31229b9..ecd3713 100644
+index 31229b9..354b951 100644
 --- a/Source/Teensy/MinimalBoot/Common/ISRs.c
 +++ b/Source/Teensy/MinimalBoot/Common/ISRs.c
 @@ -168,6 +168,9 @@ FASTRUN void isrPHI2()
@@ -25,7 +25,7 @@ index 31229b9..ecd3713 100644
           }
        #endif
 +      #ifdef FeatWriteSnoop
-+         snoop_isr_late(&SnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)
++         snoop_isr_late(&WriteSnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)
 +      #endif
     }
     
@@ -36,9 +36,9 @@ index 31229b9..ecd3713 100644
  #endif
 +
 +#ifdef FeatWriteSnoop
-+   //teensyrom-snoop: a write to a watched page; SnoopTap waits for the data (nS_DataSetup)
++   //teensyrom-snoop: a write to a watched page; WriteSnoopTap waits for the data (nS_DataSetup)
 +   //  only when the address is watched.  After the snoops above, so their timing is unchanged.
-+   if (!R_Wn && SnoopHot.page[Address >> 8]) SnoopTap(Address);
++   if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 +#endif
     
     WaitUntil_nS(nS_PLAprop);
@@ -1182,7 +1182,7 @@ index 0000000..5de3be8
 +
 +#endif
 diff --git a/Source/Teensy/SerUSBIO.ino b/Source/Teensy/SerUSBIO.ino
-index 4c4223f..1795900 100644
+index 4c4223f..bd3a628 100644
 --- a/Source/Teensy/SerUSBIO.ino
 +++ b/Source/Teensy/SerUSBIO.ino
 @@ -612,6 +612,11 @@ FLASHMEM void ProcessCommand()
@@ -1191,14 +1191,14 @@ index 4c4223f..1795900 100644
           return;
 +   #endif
 +   #ifdef FeatWriteSnoop
-+      case SnoopToken: //teensyrom-snoop: start/stop/status of the write capture (works while a program runs)
-+         SnoopCommand();
++      case WriteSnoopToken: //teensyrom-snoop: start/stop/status of the write capture (works while a program runs)
++         WriteSnoopCommand();
 +         return;
     #endif
        case ResetC64Token:   //Reset C64
           CmdChannel->println("Reset cmd received");  //UI looks for this string, do not change.
 diff --git a/Source/Teensy/Teensy.ino b/Source/Teensy/Teensy.ino
-index 6703f99..3cebd3a 100644
+index 6703f99..46b44b3 100644
 --- a/Source/Teensy/Teensy.ino
 +++ b/Source/Teensy/Teensy.ino
 @@ -89,6 +89,7 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
@@ -1214,7 +1214,7 @@ index 6703f99..3cebd3a 100644
  void loop()
  {
 +#ifdef FeatWriteSnoop
-+   SnoopService(); //teensyrom-snoop: drain the capture ring, send frames
++   WriteSnoopService(); //teensyrom-snoop: drain the capture ring, send frames
 +#endif
     const uint8_t NewVidStd = RecheckVideoStd(VidStdRecheckNow);
     VidStdRecheckNow = false;
@@ -1233,105 +1233,105 @@ index 6017d18..ac26c0a 100644
    // #define DbgMsgs_IO    //All other Serial out messages (Printf_dbg)
 diff --git a/Source/Teensy/WriteSnoop.h b/Source/Teensy/WriteSnoop.h
 new file mode 100644
-index 0000000..0555a91
+index 0000000..ad7b935
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.h
 @@ -0,0 +1,26 @@
 +// teensyrom-snoop: the phi2-ISR half.  Included by Teensy.ino just before MinimalBoot/Common/ISRs.c
 +// (main image only: FeatWriteSnoop is defined in TeensyROM.h).
 +//
-+// isrPHI2 calls SnoopTap() on a C64 write whose page is in the map:
-+//    if (!R_Wn && SnoopHot.page[Address >> 8]) SnoopTap(Address);
++// isrPHI2 calls WriteSnoopTap() on a C64 write whose page is in the map:
++//    if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 +// That test is the whole cost on every other cycle (one byte load from DTCM on a write, nothing on a
-+// read).  SnoopTap waits for the data bus (nS_DataSetup after phi2 rise, as every IO1/IO2 write
++// read).  WriteSnoopTap waits for the data bus (nS_DataSetup after phi2 rise, as every IO1/IO2 write
 +// handler does), so only watched writes pay that wait.
 +#ifdef FeatWriteSnoop
 +
-+#define SnoopToken 0x6453   // 'd' 'S': start / stop / status, see docs/PROTOCOL.md
++#define WriteSnoopToken 0x6453   // 'd' 'S': start / stop / status, see docs/PROTOCOL.md
 +
 +#define SNOOP_COLD FLASHMEM
 +#include "snoop/snoop.h"
 +
-+snoop_hot_t SnoopHot;             // plain global: DTCM, the ISR's fast RAM (~4.9 KB)
-+DMAMEM snoop_t SnoopState;        // the main loop's half: RAM2 (~9 KB)
-+Stream *SnoopOut = NULL;          // the channel that started the run
++snoop_hot_t WriteSnoopHot;             // plain global: DTCM, the ISR's fast RAM (~4.9 KB)
++DMAMEM snoop_t WriteSnoopState;        // the main loop's half: RAM2 (~9 KB)
++Stream *WriteSnoopOut = NULL;          // the channel that started the run
 +
-+FASTRUN __attribute__((noinline)) void SnoopTap(uint16_t Address)
++FASTRUN __attribute__((noinline)) void WriteSnoopTap(uint16_t Address)
 +{
-+   if (!snoop_isr_match(&SnoopHot, Address)) return;
-+   snoop_isr_store(&SnoopHot, Address, DataPortWaitRead(), StartCycCnt);
++   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
++   snoop_isr_store(&WriteSnoopHot, Address, DataPortWaitRead(), StartCycCnt);
 +}
 +
 +#endif
 diff --git a/Source/Teensy/WriteSnoop.ino b/Source/Teensy/WriteSnoop.ino
 new file mode 100644
-index 0000000..f3a8c04
+index 0000000..bb4dcc3
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.ino
 @@ -0,0 +1,641 @@
 +// teensyrom-snoop: the main-loop half.  Command 0x6453 from the USB serial or TCP channel, and
-+// SnoopService() from loop().  Protocol: docs/PROTOCOL.md in teensyrom-snoop.
++// WriteSnoopService() from loop().  Protocol: docs/PROTOCOL.md in teensyrom-snoop.
 +
 +#ifdef FeatWriteSnoop
 +
 +#include "snoop/snoop.c"
 +
-+bool SnoopReady = false;
-+bool SnoopDtrAtStart = false;   // a USB serial run whose host had DTR up: stop when it drops (port closed)
-+// The running capture is the dongle's own, started by SnoopAutoService: no channel, its frames dropped.
++bool WriteSnoopReady = false;
++bool WriteSnoopDtrAtStart = false;   // a USB serial run whose host had DTR up: stop when it drops (port closed)
++// The running capture is the dongle's own, started by WriteSnoopAutoService: no channel, its frames dropped.
 +// (No "(FunctionName)" on a declaration's line: the sketch preprocessor takes that for a function pointer and
 +// puts every prototype above it, ahead of the types they use.)
-+bool SnoopLocal = false;
++bool WriteSnoopLocal = false;
 +
 +// Sending in batches.  Every USB transfer the Teensy core starts (schedule_transfer in usb.c) runs with
 +// all interrupts off, the phi2 ISR included, and a small write starts one of its own.  Streaming in small
 +// pieces (~500 transfers/s) made cartridge games glitch or crash (Ms. Pac-Man) while TCP was fine.  So the
-+// output goes out at most every SnoopSendEveryMs (20 on USB serial unless the start command asks for
-+// another value; 0 = at once, TCP's default), or when SnoopBatchBytes are waiting, in as few writes as
++// output goes out at most every WriteSnoopSendEveryMs (20 on USB serial unless the start command asks for
++// another value; 0 = at once, TCP's default), or when WriteSnoopBatchBytes are waiting, in as few writes as
 +// the channel takes.
 +//
 +// On TCP (from 0.9-sn3) the default is Nagle's rule, as upstream's SwiftLink Tx (PR #80): send at once while
 +// nothing sent earlier is unacknowledged (availableForWrite() back at the full socket size), otherwise collect
-+// until 1 KB or SnoopTcpMaxMs.  A fast LAN keeps near-zero latency; a slow link (multi-hop WiFi) gets fewer,
++// until 1 KB or WriteSnoopTcpMaxMs.  A fast LAN keeps near-zero latency; a slow link (multi-hop WiFi) gets fewer,
 +// larger segments instead of one small one every ~2 ms.  A send interval in the start command replaces the rule.
-+#define SnoopUsbDefaultMs  20
-+#define SnoopTcpMaxMs      20
-+#define SnoopBatchBytes    1024
-+bool SnoopNagle = false;
-+uint32_t SnoopSendEveryMs = 0;
-+uint32_t SnoopLastSendMs = 0;
-+DMAMEM uint8_t SnoopTxBuf[2048];   // one USB serial transmit buffer (TX_SIZE) per write
++#define WriteSnoopUsbDefaultMs  20
++#define WriteSnoopTcpMaxMs      20
++#define WriteSnoopBatchBytes    1024
++bool WriteSnoopNagle = false;
++uint32_t WriteSnoopSendEveryMs = 0;
++uint32_t WriteSnoopLastSendMs = 0;
++DMAMEM uint8_t WriteSnoopTxBuf[2048];   // one USB serial transmit buffer (TX_SIZE) per write
 +
-+// CPU probe (0.9-sn6), for phase 2 (docs/USB-AUDIO.md): while a capture runs, every SnoopProbeEveryMs the loop
-+// spins for SnoopProbeUs on the cycle counter, and snoop_cpu_probe counts the gaps the interrupts took.  The share
++// CPU probe (0.9-sn6), for phase 2 (docs/USB-AUDIO.md): while a capture runs, every WriteSnoopProbeEveryMs the loop
++// spins for WriteSnoopProbeUs on the cycle counter, and snoop_cpu_probe counts the gaps the interrupts took.  The share
 +// left goes out in STATUS (protocol 4).  It holds up loop() for that 1 ms, 1% of the time.
-+#define SnoopProbeEveryMs  100
-+#define SnoopProbeUs       1000
-+#ifndef SnoopCycles
-+#define SnoopCycles() ARM_DWT_CYCCNT
++#define WriteSnoopProbeEveryMs  100
++#define WriteSnoopProbeUs       1000
++#ifndef WriteSnoopCycles
++#define WriteSnoopCycles() ARM_DWT_CYCCNT
 +#endif
-+uint32_t SnoopLastProbeMs = 0;
-+FLASHMEM uint32_t SnoopReadCycles() { return SnoopCycles(); }
++uint32_t WriteSnoopLastProbeMs = 0;
++FLASHMEM uint32_t WriteSnoopReadCycles() { return WriteSnoopCycles(); }
 +
 +#ifdef FeatTCPListen
-+// The data port (0.9-sn4).  A client connects to SnoopDataPort and sends the same commands there; the stream
++// The data port (0.9-sn4).  A client connects to WriteSnoopDataPort and sends the same commands there; the stream
 +// goes back on that connection, so the TeensyROM's own port (2112) stays free for other tools (trls, trvdrive,
 +// file transfers) during a capture.  A start on 2112 or USB serial still works as before.
 +// NativeEthernet's EthernetServer::available() listens on first call, and hands over a client only once it has
 +// sent something, waiting up to 10 s for that: a client must send its command right after connecting.
-+#define SnoopDataPort 6581
-+EthernetServer SnoopServer(SnoopDataPort);
-+EthernetClient SnoopClient;
++#define WriteSnoopDataPort 6581
++EthernetServer WriteSnoopServer(WriteSnoopDataPort);
++EthernetClient WriteSnoopClient;
 +#endif
 +
-+FLASHMEM void SnoopSetup()
++FLASHMEM void WriteSnoopSetup()
 +{
-+   if (SnoopReady) return;
-+   snoop_init(&SnoopState, &SnoopHot);
-+   SnoopReady = true;
++   if (WriteSnoopReady) return;
++   snoop_init(&WriteSnoopState, &WriteSnoopHot);
++   WriteSnoopReady = true;
 +}
 +
-+FLASHMEM uint32_t SnoopPhi2Hz()
++FLASHMEM uint32_t WriteSnoopPhi2Hz()
 +{
 +   return (IO1[wRegVid_TOD_Clks] & rvtcNTSC) ? 1022727 : 985248;
 +}
@@ -1341,59 +1341,59 @@ index 0000000..f3a8c04
 +// sampling, clocked to each captured write to $D400-$D41F on its exact C64 cycle and then to "now" on every
 +// loop pass.  STATUS (protocol 5) reports its cost as emu_cyc (CPU cycles taken, interrupts included) for
 +// emu_c64 (C64 cycles emulated).  From 0.9-sn11 (phase 2 step 4) its samples can go to the USB audio dongle:
-+// audio mode 3 puts them in SnoopSidRing, which the USB interrupt empties 48 a frame (below).
-+// SnoopNoAudio (not defined in a normal build): leave out the dongle driver, the audio command and reSID,
++// audio mode 3 puts them in WriteSnoopSidRing, which the USB interrupt empties 48 a frame (below).
++// WriteSnoopNoAudio (not defined in a normal build): leave out the dongle driver, the audio command and reSID,
 +// so a build can measure the write tap and its streaming on their own (.github/workflows/size.yml).
-+#if !defined(SNOOP_RESID_H) && !defined(SnoopNoAudio) && defined(__has_include)
++#if !defined(SNOOP_RESID_H) && !defined(WriteSnoopNoAudio) && defined(__has_include)
 +#if __has_include("src/reSID/sid.h")
 +#define SNOOP_RESID_H "src/reSID/sid.h"
 +#endif
 +#endif
-+#if defined(SNOOP_RESID_H) && defined(SnoopNoAudio)
-+#error "SnoopNoAudio leaves out the audio path reSID feeds"
++#if defined(SNOOP_RESID_H) && defined(WriteSnoopNoAudio)
++#error "WriteSnoopNoAudio leaves out the audio path reSID feeds"
 +#endif
 +#ifdef SNOOP_RESID_H
 +#include SNOOP_RESID_H
-+#define SnoopSidBase    0xD400
-+#define SnoopSidRate    48000
-+reSID::SID *SnoopSid = NULL;               // on the heap (RAM2): its filter tables are 16 KB
-+uint64_t SnoopSidAt = 0;                   // C64 cycles emulated this run
-+DMAMEM short SnoopSidBuf[256];
-+void (*SnoopSidSink)(const short *Samples, int n) = NULL;   // a copy of the samples (the host test)
++#define WriteSnoopSidBase    0xD400
++#define WriteSnoopSidRate    48000
++reSID::SID *WriteSnoopSid = NULL;               // on the heap (RAM2): its filter tables are 16 KB
++uint64_t WriteSnoopSidAt = 0;                   // C64 cycles emulated this run
++DMAMEM short WriteSnoopSidBuf[256];
++void (*WriteSnoopSidSink)(const short *Samples, int n) = NULL;   // a copy of the samples (the host test)
 +
 +// The samples for the dongle.  reSID renders up to "now" on each loop pass, in bursts; the USB interrupt takes
-+// 48 every 1 ms frame once SnoopSidMs are buffered (the latency, settable in the audio command).  The snoop
++// 48 every 1 ms frame once WriteSnoopSidMs are buffered (the latency, settable in the audio command).  The snoop
 +// timeline counts C64 cycles from the Teensy's cycle counter and the USB frames run on the same crystal, so the
 +// two rates are the same and nothing is resampled.  After a stall the ring trims back to the target (isoaudio.h).
 +#include "MinimalBoot/Common/USBHost_t36/isoaudio.h"
-+#define SnoopSidRingSize 8192                // samples: 170 ms, 16 KB in RAM2
-+DMAMEM int16_t SnoopSidRingBuf[SnoopSidRingSize];
-+isoaudio_ring_t SnoopSidRing;
-+bool SnoopSidFeed = false;                   // audio mode 3: the samples go to the ring
++#define WriteSnoopSidRingSize 8192                // samples: 170 ms, 16 KB in RAM2
++DMAMEM int16_t WriteSnoopSidRingBuf[WriteSnoopSidRingSize];
++isoaudio_ring_t WriteSnoopSidRing;
++bool WriteSnoopSidFeed = false;                   // audio mode 3: the samples go to the ring
 +// The ring's counts for this capture (0.9-sn12): underruns while a capture runs (the drain after it is not
 +// one), counted by the USB interrupt; the lowest fill since the last audio report; what STATUS already has.
-+volatile uint32_t SnoopSidUnderruns = 0;
-+uint32_t SnoopSidLowReport = 0xFFFFFFFFu;
-+uint32_t SnoopSidSeenUnder = 0, SnoopSidSeenTrim = 0;
++volatile uint32_t WriteSnoopSidUnderruns = 0;
++uint32_t WriteSnoopSidLowReport = 0xFFFFFFFFu;
++uint32_t WriteSnoopSidSeenUnder = 0, WriteSnoopSidSeenTrim = 0;
 +// The dongle plays the SID on its own (0.9-sn14r): while a USB audio device is attached and no host capture runs,
-+// SnoopAutoService runs a capture of $D400-$D41C with no channel, so the dongle plays whatever the C64's SID does
++// WriteSnoopAutoService runs a capture of $D400-$D41C with no channel, so the dongle plays whatever the C64's SID does
 +// with no computer involved.  A host's start takes over from it; when that run ends, the next check starts it again.
 +// Audio mode 0 or 1 switches it off (until mode 3 or a restart), mode 3 back on.
-+bool SnoopAuto = true;
++bool WriteSnoopAuto = true;
 +
-+FLASHMEM void SnoopSidCountsReset()
++FLASHMEM void WriteSnoopSidCountsReset()
 +{
-+   SnoopSidUnderruns = 0;
-+   SnoopSidRing.trimmed = SnoopSidRing.dropped = 0;
-+   SnoopSidRing.low = SnoopSidLowReport = 0xFFFFFFFFu;
-+   SnoopSidSeenUnder = SnoopSidSeenTrim = 0;
++   WriteSnoopSidUnderruns = 0;
++   WriteSnoopSidRing.trimmed = WriteSnoopSidRing.dropped = 0;
++   WriteSnoopSidRing.low = WriteSnoopSidLowReport = 0xFFFFFFFFu;
++   WriteSnoopSidSeenUnder = WriteSnoopSidSeenTrim = 0;
 +}
 +
-+FLASHMEM void SnoopSidClockTo(uint64_t Time)
++FLASHMEM void WriteSnoopSidClockTo(uint64_t Time)
 +{
-+   if (SnoopSid == NULL || Time <= SnoopSidAt) return;
-+   const uint64_t Span = Time - SnoopSidAt;
-+   const uint32_t Start = SnoopCycles();
++   if (WriteSnoopSid == NULL || Time <= WriteSnoopSidAt) return;
++   const uint64_t Span = Time - WriteSnoopSidAt;
++   const uint32_t Start = WriteSnoopCycles();
 +   uint64_t Left = Span;
 +   while (Left)
 +   {
@@ -1401,58 +1401,58 @@ index 0000000..f3a8c04
 +      Left -= (uint64_t)d;
 +      while (d > 0)
 +      {
-+         const int n = SnoopSid->clock(d, SnoopSidBuf, (int)(sizeof SnoopSidBuf / sizeof SnoopSidBuf[0]));
-+         if (SnoopSidSink && n > 0) SnoopSidSink(SnoopSidBuf, n);
-+         if (SnoopSidFeed && n > 0) isoaudio_ring_put(&SnoopSidRing, SnoopSidBuf, (uint32_t)n);
++         const int n = WriteSnoopSid->clock(d, WriteSnoopSidBuf, (int)(sizeof WriteSnoopSidBuf / sizeof WriteSnoopSidBuf[0]));
++         if (WriteSnoopSidSink && n > 0) WriteSnoopSidSink(WriteSnoopSidBuf, n);
++         if (WriteSnoopSidFeed && n > 0) isoaudio_ring_put(&WriteSnoopSidRing, WriteSnoopSidBuf, (uint32_t)n);
 +      }
 +   }
-+   SnoopState.emu_cyc += SnoopCycles() - Start;
-+   SnoopState.emu_c64 += (uint32_t)Span;
-+   SnoopSidAt = Time;
++   WriteSnoopState.emu_cyc += WriteSnoopCycles() - Start;
++   WriteSnoopState.emu_c64 += (uint32_t)Span;
++   WriteSnoopSidAt = Time;
 +}
 +
-+FLASHMEM void SnoopSidWrite(void *, uint64_t Time, uint16_t Address, uint8_t Data)
++FLASHMEM void WriteSnoopSidWrite(void *, uint64_t Time, uint16_t Address, uint8_t Data)
 +{
-+   if ((uint16_t)(Address - SnoopSidBase) >= 0x20) return;
-+   SnoopSidClockTo(Time);
-+   SnoopSid->write(Address & 0x1F, Data);
++   if ((uint16_t)(Address - WriteSnoopSidBase) >= 0x20) return;
++   WriteSnoopSidClockTo(Time);
++   WriteSnoopSid->write(Address & 0x1F, Data);
 +}
 +
-+FLASHMEM void SnoopSidStart()
++FLASHMEM void WriteSnoopSidStart()
 +{
-+   if (SnoopSid == NULL) SnoopSid = new reSID::SID();
-+   SnoopSid->set_chip_model(reSID::MOS6581);
-+   SnoopSid->set_sampling_parameters(SnoopPhi2Hz(), reSID::SAMPLE_FAST, SnoopSidRate);
-+   SnoopSid->reset();
-+   SnoopSidAt = 0;
-+   SnoopSidCountsReset();   // the dongle's counts are per capture
-+   SnoopState.on_write = SnoopSidWrite;
-+   SnoopState.on_write_ctx = NULL;
++   if (WriteSnoopSid == NULL) WriteSnoopSid = new reSID::SID();
++   WriteSnoopSid->set_chip_model(reSID::MOS6581);
++   WriteSnoopSid->set_sampling_parameters(WriteSnoopPhi2Hz(), reSID::SAMPLE_FAST, WriteSnoopSidRate);
++   WriteSnoopSid->reset();
++   WriteSnoopSidAt = 0;
++   WriteSnoopSidCountsReset();   // the dongle's counts are per capture
++   WriteSnoopState.on_write = WriteSnoopSidWrite;
++   WriteSnoopState.on_write_ctx = NULL;
 +}
 +#endif
 +
 +// Send what the FIFO holds, never more than the channel takes without blocking
 +// (EthernetClient::write busy-waits for buffer space; USB serial waits for the host).
-+FLASHMEM void SnoopSend(Stream *Out)
++FLASHMEM void WriteSnoopSend(Stream *Out)
 +{
-+   while (snoop_out_avail(&SnoopState))
++   while (snoop_out_avail(&WriteSnoopState))
 +   {
 +      int Room = Out->availableForWrite();
 +      if (Room <= 0) return;
-+      uint32_t n = snoop_out_take(&SnoopState, SnoopTxBuf, Room < (int)sizeof SnoopTxBuf ? (uint32_t)Room : sizeof SnoopTxBuf);
-+      Out->write(SnoopTxBuf, n);
++      uint32_t n = snoop_out_take(&WriteSnoopState, WriteSnoopTxBuf, Room < (int)sizeof WriteSnoopTxBuf ? (uint32_t)Room : sizeof WriteSnoopTxBuf);
++      Out->write(WriteSnoopTxBuf, n);
 +   }
 +}
 +
 +// Give a stopped run's last frames (STATUS, BYE) to their channel, for up to TimeoutmS
-+FLASHMEM void SnoopFlushTo(Stream *Out, uint32_t TimeoutmS)
++FLASHMEM void WriteSnoopFlushTo(Stream *Out, uint32_t TimeoutmS)
 +{
 +   const uint32_t Start = millis();
-+   while (Out != NULL && snoop_out_avail(&SnoopState) && millis() - Start < TimeoutmS) SnoopSend(Out);
-+   SnoopState.out_tail = SnoopState.out_head;   // whatever is left (channel gone or too slow) is dropped
++   while (Out != NULL && snoop_out_avail(&WriteSnoopState) && millis() - Start < TimeoutmS) WriteSnoopSend(Out);
++   WriteSnoopState.out_tail = WriteSnoopState.out_head;   // whatever is left (channel gone or too slow) is dropped
 +}
 +
-+FLASHMEM bool SnoopGetByte(uint8_t *b)
++FLASHMEM bool WriteSnoopGetByte(uint8_t *b)
 +{
 +   uint32_t v;
 +   if (!GetUInt(&v, 1)) return false;   // GetUInt sends FailToken + "Timeout!" itself
@@ -1460,71 +1460,71 @@ index 0000000..f3a8c04
 +   return true;
 +}
 +
-+#ifndef SnoopNoAudio
++#ifndef WriteSnoopNoAudio
 +// The USB audio dongle on the host port (0.9-sn8, phase 2 step 3, docs/USB-AUDIO.md).  USBAudioOut (in
 +// MinimalBoot/Common/USBHost_t36, with isochronous OUT added to ehci.cpp) claims a USB Audio Class 1 device that takes 16-bit
-+// stereo at 48 kHz, and streams whatever SnoopAudioFill gives it: 48 stereo frames (192 bytes) every 1 ms frame,
++// stereo at 48 kHz, and streams whatever WriteSnoopAudioFill gives it: 48 stereo frames (192 bytes) every 1 ms frame,
 +// asked for in the USBHS interrupt (below phi2's priority) a few frames ahead.  The source is silence, or the
-+// 1 kHz test tone, or (0.9-sn11, phase 2 step 4, an image with reSID) the SID emulator through SnoopSidRing,
++// 1 kHz test tone, or (0.9-sn11, phase 2 step 4, an image with reSID) the SID emulator through WriteSnoopSidRing,
 +// switched by command 64 53 03.
 +#ifndef SNOOP_AUDIO_STUB   // tests/fw_host brings a stand-in
 +#include "MinimalBoot/Common/USBHost_t36/USBAudioOut.h"
 +#else
 +#include "MinimalBoot/Common/USBHost_t36/isoaudio.h"
 +#endif
-+#define SnoopAudioRate  48000
-+#define SnoopToneHz     1000
-+#define SnoopToneAmp    8192     // -12 dBFS
-+isoaudio_tone_t SnoopTone;
++#define WriteSnoopAudioRate  48000
++#define WriteSnoopToneHz     1000
++#define WriteSnoopToneAmp    8192     // -12 dBFS
++isoaudio_tone_t WriteSnoopTone;
 +// The sample source: Frames stereo frames, 16-bit little endian, to Packet.  NULL: silence.  Runs in the USBHS
 +// interrupt, so it must not block; swap it by storing a new pointer (one aligned word).
-+typedef void (*SnoopAudioSourceFn)(uint8_t *Packet, uint32_t Frames);
-+volatile SnoopAudioSourceFn SnoopAudioSource = NULL;
++typedef void (*WriteSnoopAudioSourceFn)(uint8_t *Packet, uint32_t Frames);
++volatile WriteSnoopAudioSourceFn WriteSnoopAudioSource = NULL;
 +
-+FLASHMEM void SnoopToneSource(uint8_t *Packet, uint32_t Frames)
++FLASHMEM void WriteSnoopToneSource(uint8_t *Packet, uint32_t Frames)
 +{
-+   isoaudio_tone_packet(&SnoopTone, Packet, Frames);
++   isoaudio_tone_packet(&WriteSnoopTone, Packet, Frames);
 +}
 +
 +#ifdef SNOOP_RESID_H
-+#define SnoopSidDefaultMs 10
-+#define SnoopSidMinMs     2
-+#define SnoopSidMaxMs     60
-+uint8_t SnoopSidMs = SnoopSidDefaultMs;
-+FLASHMEM void SnoopSidSource(uint8_t *Packet, uint32_t Frames)
++#define WriteSnoopSidDefaultMs 10
++#define WriteSnoopSidMinMs     2
++#define WriteSnoopSidMaxMs     60
++uint8_t WriteSnoopSidMs = WriteSnoopSidDefaultMs;
++FLASHMEM void WriteSnoopSidSource(uint8_t *Packet, uint32_t Frames)
 +{
-+   if (isoaudio_ring_packet(&SnoopSidRing, Packet, Frames) && SnoopState.running) SnoopSidUnderruns++;
++   if (isoaudio_ring_packet(&WriteSnoopSidRing, Packet, Frames) && WriteSnoopState.running) WriteSnoopSidUnderruns++;
 +}
 +
-+// From SnoopService, before snoop_poll (which may send STATUS): what the dongle's buffer did since the last pass,
++// From WriteSnoopService, before snoop_poll (which may send STATUS): what the dongle's buffer did since the last pass,
 +// into the STATUS fields (version 8).  Taking the lowest fill and starting it afresh can lose one packet's value
 +// if the interrupt comes in between: harmless for a minimum taken every pass.
-+FLASHMEM void SnoopSidFold()
++FLASHMEM void WriteSnoopSidFold()
 +{
-+   if (SnoopAudioSource != SnoopSidSource) return;
-+   const uint32_t Low = SnoopSidRing.low;
-+   SnoopSidRing.low = 0xFFFFFFFFu;
-+   if (Low < SnoopSidLowReport) SnoopSidLowReport = Low;
-+   if (Low < SnoopState.audio_low) SnoopState.audio_low = (uint16_t)Low;
-+   const uint32_t U = SnoopSidUnderruns, T = SnoopSidRing.trimmed;
-+   SnoopState.audio_under += U - SnoopSidSeenUnder;
-+   SnoopState.audio_trim += T - SnoopSidSeenTrim;
-+   SnoopSidSeenUnder = U;
-+   SnoopSidSeenTrim = T;
++   if (WriteSnoopAudioSource != WriteSnoopSidSource) return;
++   const uint32_t Low = WriteSnoopSidRing.low;
++   WriteSnoopSidRing.low = 0xFFFFFFFFu;
++   if (Low < WriteSnoopSidLowReport) WriteSnoopSidLowReport = Low;
++   if (Low < WriteSnoopState.audio_low) WriteSnoopState.audio_low = (uint16_t)Low;
++   const uint32_t U = WriteSnoopSidUnderruns, T = WriteSnoopSidRing.trimmed;
++   WriteSnoopState.audio_under += U - WriteSnoopSidSeenUnder;
++   WriteSnoopState.audio_trim += T - WriteSnoopSidSeenTrim;
++   WriteSnoopSidSeenUnder = U;
++   WriteSnoopSidSeenTrim = T;
 +}
 +#endif
 +
-+FLASHMEM void SnoopAudioFill(void *, uint8_t *Packet, uint32_t Len)
++FLASHMEM void WriteSnoopAudioFill(void *, uint8_t *Packet, uint32_t Len)
 +{
-+   const SnoopAudioSourceFn Source = SnoopAudioSource;
++   const WriteSnoopAudioSourceFn Source = WriteSnoopAudioSource;
 +   if (Source) Source(Packet, Len / 4);
 +   else memset(Packet, 0, Len);
 +}
 +
-+USBAudioOut SnoopDongle(myusbHost, SnoopAudioFill);   // a USBHost_t36 driver: waits for a device on the host port
++USBAudioOut WriteSnoopDongle(myusbHost, WriteSnoopAudioFill);   // a USBHost_t36 driver: waits for a device on the host port
 +
 +// One line: the source, and what the dongle is doing.  The strings stay in flash (PSTR): RAM1 is scarce.
-+FLASHMEM const char *SnoopAudioStep(uint8_t Step)
++FLASHMEM const char *WriteSnoopAudioStep(uint8_t Step)
 +{
 +   switch (Step)
 +   {
@@ -1539,7 +1539,7 @@ index 0000000..f3a8c04
 +}
 +
 +// A USB Audio volume (1/256 dB) as dB with one decimal, to Out
-+FLASHMEM void SnoopAudioDb(Stream *Out, int16_t V)
++FLASHMEM void WriteSnoopAudioDb(Stream *Out, int16_t V)
 +{
 +   const int32_t Tenths = ((int32_t)V * 10 + (V < 0 ? -128 : 128)) / 256;   // rounded half away from zero
 +   const int32_t A = Tenths < 0 ? -Tenths : Tenths;
@@ -1547,23 +1547,23 @@ index 0000000..f3a8c04
 +}
 +
 +// samples at 48 kHz as ms with one decimal, to Out
-+FLASHMEM void SnoopAudioMs(Stream *Out, uint32_t Samples)
++FLASHMEM void WriteSnoopAudioMs(Stream *Out, uint32_t Samples)
 +{
 +   const uint32_t Tenths = (Samples * 10 + 24) / 48;
 +   Out->printf(PSTR("%lu.%lu"), (unsigned long)(Tenths / 10), (unsigned long)(Tenths % 10));
 +}
 +
-+FLASHMEM void SnoopAudioReport(Stream *Out)
++FLASHMEM void WriteSnoopAudioReport(Stream *Out)
 +{
 +   USBAudioOut::Info i;
-+   SnoopDongle.info(&i);
++   WriteSnoopDongle.info(&i);
 +#ifdef SNOOP_RESID_H
-+   if (SnoopAudioSource == SnoopSidSource)
-+      Out->printf(PSTR("Snoop audio: SID (reSID 6581), %u ms buffer%s; "), SnoopSidMs,
-+                  SnoopLocal ? PSTR(", playing on its own") : SnoopState.running ? PSTR("") : PSTR(", no capture running"));
++   if (WriteSnoopAudioSource == WriteSnoopSidSource)
++      Out->printf(PSTR("Snoop audio: SID (reSID 6581), %u ms buffer%s; "), WriteSnoopSidMs,
++                  WriteSnoopLocal ? PSTR(", playing on its own") : WriteSnoopState.running ? PSTR("") : PSTR(", no capture running"));
 +   else
 +#endif
-+   Out->printf(PSTR("Snoop audio: %s; "), SnoopAudioSource == SnoopToneSource ? PSTR("tone 1000 Hz") : PSTR("silence"));
++   Out->printf(PSTR("Snoop audio: %s; "), WriteSnoopAudioSource == WriteSnoopToneSource ? PSTR("tone 1000 Hz") : PSTR("silence"));
 +   if (!i.attached)
 +   {
 +      Out->printf(PSTR("no USB audio device%s\n"),
@@ -1582,30 +1582,30 @@ index 0000000..f3a8c04
 +   if (i.fu)
 +   {
 +      Out->printf(PSTR("; volume "));
-+      SnoopAudioDb(Out, i.volume);
++      WriteSnoopAudioDb(Out, i.volume);
 +      Out->printf(PSTR(" dB ("));
-+      SnoopAudioDb(Out, i.vol_min);
++      WriteSnoopAudioDb(Out, i.vol_min);
 +      Out->printf(PSTR(".."));
-+      SnoopAudioDb(Out, i.vol_max);
++      WriteSnoopAudioDb(Out, i.vol_max);
 +      Out->printf(PSTR(")%s"), i.unmuted ? PSTR(", unmuted") : PSTR(""));
 +   }
 +   else Out->printf(PSTR("; no feature unit"));
-+   if (i.failed_step) Out->printf(PSTR("; %s failed"), SnoopAudioStep(i.failed_step));
++   if (i.failed_step) Out->printf(PSTR("; %s failed"), WriteSnoopAudioStep(i.failed_step));
 +#ifdef SNOOP_RESID_H
-+   if (SnoopAudioSource == SnoopSidSource)
++   if (WriteSnoopAudioSource == WriteSnoopSidSource)
 +   {  // the ring: buffered now, the lowest since the last report (at a packet); this capture's underruns, trimmed, dropped
-+      const uint32_t RingLow = SnoopSidRing.low;
-+      const uint32_t Low = RingLow < SnoopSidLowReport ? RingLow : SnoopSidLowReport;
-+      SnoopSidRing.low = SnoopSidLowReport = 0xFFFFFFFFu;
++      const uint32_t RingLow = WriteSnoopSidRing.low;
++      const uint32_t Low = RingLow < WriteSnoopSidLowReport ? RingLow : WriteSnoopSidLowReport;
++      WriteSnoopSidRing.low = WriteSnoopSidLowReport = 0xFFFFFFFFu;
 +      Out->printf(PSTR("; SID buffered "));
-+      SnoopAudioMs(Out, isoaudio_ring_fill(&SnoopSidRing));
++      WriteSnoopAudioMs(Out, isoaudio_ring_fill(&WriteSnoopSidRing));
 +      Out->printf(PSTR(" ms, lowest "));
 +      if (Low == 0xFFFFFFFFu) Out->printf(PSTR("-"));
-+      else SnoopAudioMs(Out, Low);
-+      Out->printf(PSTR(" ms, underruns %lu, trimmed "), (unsigned long)SnoopSidUnderruns);
-+      SnoopAudioMs(Out, SnoopSidRing.trimmed);
++      else WriteSnoopAudioMs(Out, Low);
++      Out->printf(PSTR(" ms, underruns %lu, trimmed "), (unsigned long)WriteSnoopSidUnderruns);
++      WriteSnoopAudioMs(Out, WriteSnoopSidRing.trimmed);
 +      Out->printf(PSTR(" ms, dropped "));
-+      SnoopAudioMs(Out, SnoopSidRing.dropped);
++      WriteSnoopAudioMs(Out, WriteSnoopSidRing.dropped);
 +      Out->printf(PSTR(" ms"));
 +   }
 +#endif
@@ -1614,21 +1614,21 @@ index 0000000..f3a8c04
 +
 +#ifdef SNOOP_RESID_H
 +// The dongle's source to the SID emulator with Ms of buffer (clamped).  The ring starts again on a change.
-+FLASHMEM void SnoopAudioSid(uint8_t Ms)
++FLASHMEM void WriteSnoopAudioSid(uint8_t Ms)
 +{
-+   if (Ms == 0) Ms = SnoopSidDefaultMs;
-+   if (Ms < SnoopSidMinMs) Ms = SnoopSidMinMs;
-+   if (Ms > SnoopSidMaxMs) Ms = SnoopSidMaxMs;
-+   if (SnoopAudioSource == SnoopSidSource && Ms == SnoopSidMs) return;
-+   SnoopAudioSource = NULL;
-+   const uint32_t Target = (uint32_t)Ms * (SnoopAudioRate / 1000);
-+   isoaudio_ring_init(&SnoopSidRing, SnoopSidRingBuf, SnoopSidRingSize, Target,
++   if (Ms == 0) Ms = WriteSnoopSidDefaultMs;
++   if (Ms < WriteSnoopSidMinMs) Ms = WriteSnoopSidMinMs;
++   if (Ms > WriteSnoopSidMaxMs) Ms = WriteSnoopSidMaxMs;
++   if (WriteSnoopAudioSource == WriteSnoopSidSource && Ms == WriteSnoopSidMs) return;
++   WriteSnoopAudioSource = NULL;
++   const uint32_t Target = (uint32_t)Ms * (WriteSnoopAudioRate / 1000);
++   isoaudio_ring_init(&WriteSnoopSidRing, WriteSnoopSidRingBuf, WriteSnoopSidRingSize, Target,
 +                      Target + (Target > 960 ? Target : 960));   // trim above target + max(target, 20 ms)
-+   SnoopSidCountsReset();
-+   SnoopSidMs = Ms;
-+   SnoopSidFeed = true;
++   WriteSnoopSidCountsReset();
++   WriteSnoopSidMs = Ms;
++   WriteSnoopSidFeed = true;
 +   SNOOP_BARRIER();
-+   SnoopAudioSource = SnoopSidSource;
++   WriteSnoopAudioSource = WriteSnoopSidSource;
 +}
 +#endif
 +
@@ -1636,12 +1636,12 @@ index 0000000..f3a8c04
 +// 4 uframe frames: the USB timing test (below).
 +// The USB interrupt cannot be inside a source while this runs (it preempts the loop, not the other way round),
 +// so each source is set up while the pointer is elsewhere and switched in with one store.
-+FLASHMEM void SnoopAudioCommand()
++FLASHMEM void WriteSnoopAudioCommand()
 +{
 +   uint8_t Mode, Ms = 0, Frames = 0;
-+   if (!SnoopGetByte(&Mode)) return;
-+   if (Mode == 3 && !SnoopGetByte(&Ms)) return;
-+   if (Mode == 4 && (!SnoopGetByte(&Ms) || !SnoopGetByte(&Frames))) return;
++   if (!WriteSnoopGetByte(&Mode)) return;
++   if (Mode == 3 && !WriteSnoopGetByte(&Ms)) return;
++   if (Mode == 4 && (!WriteSnoopGetByte(&Ms) || !WriteSnoopGetByte(&Frames))) return;
 +   if (Mode > 4)
 +   {
 +      SendU16(FailToken);
@@ -1658,7 +1658,7 @@ index 0000000..f3a8c04
 +         return;
 +      }
 +      SendU16(AckToken);
-+      SnoopAudioReport(CmdChannel);
++      WriteSnoopAudioReport(CmdChannel);
 +      return;
 +   }
 +#ifndef SNOOP_RESID_H
@@ -1671,53 +1671,53 @@ index 0000000..f3a8c04
 +#else
 +   if (Mode == 3)
 +   {
-+      SnoopAudioSid(Ms);
-+      SnoopAuto = true;
++      WriteSnoopAudioSid(Ms);
++      WriteSnoopAuto = true;
 +   }
-+   if (Mode == 0 || Mode == 1) SnoopSidFeed = SnoopAuto = false;   // the dongle's own capture stops on the next check
++   if (Mode == 0 || Mode == 1) WriteSnoopSidFeed = WriteSnoopAuto = false;   // the dongle's own capture stops on the next check
 +#endif
-+   if (Mode == 0) SnoopAudioSource = NULL;
-+   if (Mode == 1 && SnoopAudioSource != SnoopToneSource)
++   if (Mode == 0) WriteSnoopAudioSource = NULL;
++   if (Mode == 1 && WriteSnoopAudioSource != WriteSnoopToneSource)
 +   {
-+      SnoopAudioSource = NULL;
-+      isoaudio_tone_init(&SnoopTone, SnoopToneHz, SnoopAudioRate, SnoopToneAmp);
++      WriteSnoopAudioSource = NULL;
++      isoaudio_tone_init(&WriteSnoopTone, WriteSnoopToneHz, WriteSnoopAudioRate, WriteSnoopToneAmp);
 +      SNOOP_BARRIER();   // the tone is ready before the interrupt can see the pointer
-+      SnoopAudioSource = SnoopToneSource;
++      WriteSnoopAudioSource = WriteSnoopToneSource;
 +   }
 +   SendU16(AckToken);
-+   SnoopAudioReport(CmdChannel);
++   WriteSnoopAudioReport(CmdChannel);
 +}
-+#endif // SnoopNoAudio
++#endif // WriteSnoopNoAudio
 +
 +// 0x64 0x53, then: 0 stop | 1 start n {first lo,hi, last lo,hi}*n gap flags | 2 status | 3 audio mode
-+FLASHMEM void SnoopCommand()
++FLASHMEM void WriteSnoopCommand()
 +{
-+   SnoopSetup();
++   WriteSnoopSetup();
 +   uint8_t Op;
-+   if (!SnoopGetByte(&Op)) return;
++   if (!WriteSnoopGetByte(&Op)) return;
 +
 +   if (Op == 0)
 +   {
 +      SendU16(AckToken);
-+      if (SnoopState.running)
++      if (WriteSnoopState.running)
 +      {
-+         snoop_stop(&SnoopState, SNOOP_BYE_STOPPED, micros(), ARM_DWT_CYCCNT);
-+         SnoopFlushTo(SnoopOut, 200);
++         snoop_stop(&WriteSnoopState, SNOOP_BYE_STOPPED, micros(), ARM_DWT_CYCCNT);
++         WriteSnoopFlushTo(WriteSnoopOut, 200);
 +      }
-+      SnoopOut = NULL;
-+      SnoopLocal = false;
++      WriteSnoopOut = NULL;
++      WriteSnoopLocal = false;
 +      return;
 +   }
 +   if (Op == 2)
 +   {
 +      SendU16(AckToken);
-+      if (SnoopState.running) snoop_status(&SnoopState);
++      if (WriteSnoopState.running) snoop_status(&WriteSnoopState);
 +      return;
 +   }
-+#ifndef SnoopNoAudio
++#ifndef WriteSnoopNoAudio
 +   if (Op == 3)
 +   {
-+      SnoopAudioCommand();
++      WriteSnoopAudioCommand();
 +      return;
 +   }
 +#endif
@@ -1729,7 +1729,7 @@ index 0000000..f3a8c04
 +   }
 +
 +   uint8_t N, Gap, Flags, b[4];
-+   if (!SnoopGetByte(&N)) return;
++   if (!WriteSnoopGetByte(&N)) return;
 +   if (N == 0 || N > SNOOP_MAX_RANGES)
 +   {
 +      SendU16(FailToken);
@@ -1739,21 +1739,21 @@ index 0000000..f3a8c04
 +   snoop_range_t Ranges[SNOOP_MAX_RANGES];
 +   for (uint8_t i = 0; i < N; i++)
 +   {
-+      for (uint8_t k = 0; k < 4; k++) if (!SnoopGetByte(&b[k])) return;
++      for (uint8_t k = 0; k < 4; k++) if (!WriteSnoopGetByte(&b[k])) return;
 +      Ranges[i].first = (uint16_t)(b[0] | b[1] << 8);
 +      Ranges[i].last  = (uint16_t)(b[2] | b[3] << 8);
 +   }
-+   if (!SnoopGetByte(&Gap) || !SnoopGetByte(&Flags)) return;   // Flags: send interval in ms, 0 = the channel's default
++   if (!WriteSnoopGetByte(&Gap) || !WriteSnoopGetByte(&Flags)) return;   // Flags: send interval in ms, 0 = the channel's default
 +
 +   int Res = snoop_check(Ranges, N);   // before anything stops: a refused start leaves a running capture alone
 +   if (Res == 0)
 +   {
-+      if (SnoopState.running && SnoopOut != CmdChannel)
++      if (WriteSnoopState.running && WriteSnoopOut != CmdChannel)
 +      {  // a start from another channel: the old one gets its BYE first
-+         snoop_stop(&SnoopState, SNOOP_BYE_REPLACED, micros(), ARM_DWT_CYCCNT);
-+         SnoopFlushTo(SnoopOut, 200);
++         snoop_stop(&WriteSnoopState, SNOOP_BYE_REPLACED, micros(), ARM_DWT_CYCCNT);
++         WriteSnoopFlushTo(WriteSnoopOut, 200);
 +      }
-+      Res = snoop_start(&SnoopState, Ranges, N, Gap, SnoopPhi2Hz(), F_CPU_ACTUAL, micros(), ARM_DWT_CYCCNT);
++      Res = snoop_start(&WriteSnoopState, Ranges, N, Gap, WriteSnoopPhi2Hz(), F_CPU_ACTUAL, micros(), ARM_DWT_CYCCNT);
 +   }
 +   if (Res != 0)
 +   {
@@ -1763,85 +1763,85 @@ index 0000000..f3a8c04
 +      else CmdChannel->println("Snoop: bad ranges");
 +      return;
 +   }
-+   SendU16(AckToken);     // before HELLO, which the next SnoopService() sends
-+   SnoopOut = CmdChannel;
-+   SnoopLocal = false;    // a host's run replaces the dongle's own
++   SendU16(AckToken);     // before HELLO, which the next WriteSnoopService() sends
++   WriteSnoopOut = CmdChannel;
++   WriteSnoopLocal = false;    // a host's run replaces the dongle's own
 +   // Only a host that raised DTR can be seen closing the port (pyserial raises it; some
 +   // serial libraries leave it down by default, and then the run goes on until stopped).
-+   SnoopDtrAtStart = (SnoopOut == (Stream *)&Serial) && Serial.dtr();
-+   SnoopSendEveryMs = Flags ? Flags : (SnoopOut == (Stream *)&Serial ? SnoopUsbDefaultMs : SnoopTcpMaxMs);
++   WriteSnoopDtrAtStart = (WriteSnoopOut == (Stream *)&Serial) && Serial.dtr();
++   WriteSnoopSendEveryMs = Flags ? Flags : (WriteSnoopOut == (Stream *)&Serial ? WriteSnoopUsbDefaultMs : WriteSnoopTcpMaxMs);
 +#ifdef FeatTCPListen
-+   SnoopNagle = !Flags && (SnoopOut == (Stream *)&tcpClient || SnoopOut == (Stream *)&SnoopClient);
++   WriteSnoopNagle = !Flags && (WriteSnoopOut == (Stream *)&tcpClient || WriteSnoopOut == (Stream *)&WriteSnoopClient);
 +#endif
-+   SnoopLastSendMs = millis();
-+   SnoopLastProbeMs = SnoopLastSendMs - SnoopProbeEveryMs;   // the first probe on the next pass
++   WriteSnoopLastSendMs = millis();
++   WriteSnoopLastProbeMs = WriteSnoopLastSendMs - WriteSnoopProbeEveryMs;   // the first probe on the next pass
 +#ifdef SNOOP_RESID_H
-+   SnoopSidStart();
++   WriteSnoopSidStart();
 +#endif
 +}
 +
 +#ifdef SNOOP_RESID_H
-+// The dongle's own capture (see SnoopAuto): every SnoopAutoEveryMs, start it when a USB audio device is attached
-+// and nothing else captures, stop it when the device goes (or SnoopAuto is switched off).  Restarted when the
++// The dongle's own capture (see WriteSnoopAuto): every WriteSnoopAutoEveryMs, start it when a USB audio device is attached
++// and nothing else captures, stop it when the device goes (or WriteSnoopAuto is switched off).  Restarted when the
 +// video standard changes under it (PAL/NTSC, rechecked by loop()), so reSID runs on the right clock.
-+#define SnoopAutoEveryMs 250
-+uint32_t SnoopAutoLastMs = 0;
-+FLASHMEM void SnoopAutoService()
++#define WriteSnoopAutoEveryMs 250
++uint32_t WriteSnoopAutoLastMs = 0;
++FLASHMEM void WriteSnoopAutoService()
 +{
 +   const uint32_t Now = millis();
-+   if (Now - SnoopAutoLastMs < SnoopAutoEveryMs) return;
-+   SnoopAutoLastMs = Now;
++   if (Now - WriteSnoopAutoLastMs < WriteSnoopAutoEveryMs) return;
++   WriteSnoopAutoLastMs = Now;
 +   USBAudioOut::Info i;
-+   SnoopDongle.info(&i);
-+   const bool Want = SnoopAuto && i.attached;
-+   if (SnoopLocal && (!Want || SnoopState.phi2_hz != SnoopPhi2Hz()))
++   WriteSnoopDongle.info(&i);
++   const bool Want = WriteSnoopAuto && i.attached;
++   if (WriteSnoopLocal && (!Want || WriteSnoopState.phi2_hz != WriteSnoopPhi2Hz()))
 +   {
-+      snoop_stop(&SnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
-+      SnoopFlushTo(NULL, 0);
-+      SnoopLocal = false;
-+      if (!Want && SnoopAudioSource == SnoopSidSource)
++      snoop_stop(&WriteSnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
++      WriteSnoopFlushTo(NULL, 0);
++      WriteSnoopLocal = false;
++      if (!Want && WriteSnoopAudioSource == WriteSnoopSidSource)
 +      {  // unplugged: silence until the next start, which sets the ring up afresh (mode 0/1 chose their own source)
-+         SnoopAudioSource = NULL;
-+         SnoopSidFeed = false;
++         WriteSnoopAudioSource = NULL;
++         WriteSnoopSidFeed = false;
 +      }
 +   }
-+   if (!Want || SnoopState.running) return;
-+   SnoopSetup();
-+   const snoop_range_t Sid = {SnoopSidBase, SnoopSidBase + 0x1C};   // as trsid.py asks
-+   if (snoop_start(&SnoopState, &Sid, 1, 0, SnoopPhi2Hz(), F_CPU_ACTUAL, micros(), ARM_DWT_CYCCNT) != 0) return;
-+   SnoopLocal = true;
-+   SnoopSidStart();
-+   SnoopAudioSid(SnoopSidMs);
++   if (!Want || WriteSnoopState.running) return;
++   WriteSnoopSetup();
++   const snoop_range_t Sid = {WriteSnoopSidBase, WriteSnoopSidBase + 0x1C};   // as trsid.py asks
++   if (snoop_start(&WriteSnoopState, &Sid, 1, 0, WriteSnoopPhi2Hz(), F_CPU_ACTUAL, micros(), ARM_DWT_CYCCNT) != 0) return;
++   WriteSnoopLocal = true;
++   WriteSnoopSidStart();
++   WriteSnoopAudioSid(WriteSnoopSidMs);
 +}
 +#endif
 +
 +#ifdef FeatTCPListen
 +// The data port: accept a client, run the commands it sends (the same 0x64 0x53 ... as on 2112), drop it when
-+// it goes.  CmdChannel points at it while a command runs, so SnoopCommand() reads and answers there.
-+FLASHMEM void SnoopDataPortService()
++// it goes.  CmdChannel points at it while a command runs, so WriteSnoopCommand() reads and answers there.
++FLASHMEM void WriteSnoopDataPortService()
 +{
 +   if (!NetListenEnable) return;   // Ethernet not up (the TeensyROM's own port is not listening either)
-+   if (!SnoopClient) SnoopClient = SnoopServer.available();
-+   if (!SnoopClient) return;
-+   if (!SnoopClient.connected())
++   if (!WriteSnoopClient) WriteSnoopClient = WriteSnoopServer.available();
++   if (!WriteSnoopClient) return;
++   if (!WriteSnoopClient.connected())
 +   {
-+      if (SnoopOut == (Stream *)&SnoopClient)
++      if (WriteSnoopOut == (Stream *)&WriteSnoopClient)
 +      {
-+         snoop_stop(&SnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
-+         SnoopFlushTo(NULL, 0);
-+         SnoopOut = NULL;
++         snoop_stop(&WriteSnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
++         WriteSnoopFlushTo(NULL, 0);
++         WriteSnoopOut = NULL;
 +      }
-+      SnoopClient.stop();
++      WriteSnoopClient.stop();
 +      return;
 +   }
-+   while (SnoopClient.available())
++   while (WriteSnoopClient.available())
 +   {
-+      if (SnoopClient.peek() != 0x64) { SnoopClient.read(); continue; }   // anything but a command lead is ignored
-+      if (SnoopClient.available() < 2) break;            // the token byte on a later pass (GetUInt waits for the rest)
-+      SnoopClient.read();
++      if (WriteSnoopClient.peek() != 0x64) { WriteSnoopClient.read(); continue; }   // anything but a command lead is ignored
++      if (WriteSnoopClient.available() < 2) break;            // the token byte on a later pass (GetUInt waits for the rest)
++      WriteSnoopClient.read();
 +      Stream *Was = CmdChannel;
-+      CmdChannel = &SnoopClient;
-+      if (SnoopClient.read() == (SnoopToken & 0xFF)) SnoopCommand();
++      CmdChannel = &WriteSnoopClient;
++      if (WriteSnoopClient.read() == (WriteSnoopToken & 0xFF)) WriteSnoopCommand();
 +      else
 +      {
 +         SendU16(FailToken);
@@ -1853,59 +1853,59 @@ index 0000000..f3a8c04
 +#endif
 +
 +// From loop(), every pass.
-+FLASHMEM void SnoopService()
++FLASHMEM void WriteSnoopService()
 +{
 +#ifdef FeatTCPListen
-+   SnoopDataPortService();
++   WriteSnoopDataPortService();
 +#endif
 +#ifdef SNOOP_RESID_H
-+   SnoopAutoService();
++   WriteSnoopAutoService();
 +#endif
-+   if (!SnoopReady || (SnoopOut == NULL && !SnoopLocal)) return;
++   if (!WriteSnoopReady || (WriteSnoopOut == NULL && !WriteSnoopLocal)) return;
 +#ifdef FeatTCPListen
-+   if ((SnoopOut == (Stream *)&tcpClient && !tcpClient.connected()) ||
-+       (SnoopOut == (Stream *)&SnoopClient && !SnoopClient.connected()))
++   if ((WriteSnoopOut == (Stream *)&tcpClient && !tcpClient.connected()) ||
++       (WriteSnoopOut == (Stream *)&WriteSnoopClient && !WriteSnoopClient.connected()))
 +   {
-+      snoop_stop(&SnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
-+      SnoopFlushTo(NULL, 0);
-+      SnoopOut = NULL;
++      snoop_stop(&WriteSnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
++      WriteSnoopFlushTo(NULL, 0);
++      WriteSnoopOut = NULL;
 +      return;
 +   }
 +#endif
-+   if (SnoopOut == (Stream *)&Serial && SnoopDtrAtStart && !Serial.dtr())
++   if (WriteSnoopOut == (Stream *)&Serial && WriteSnoopDtrAtStart && !Serial.dtr())
 +   {  // the host closed the port: nobody is reading
-+      snoop_stop(&SnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
-+      SnoopFlushTo(NULL, 0);
-+      SnoopOut = NULL;
++      snoop_stop(&WriteSnoopState, SNOOP_BYE_CHANNEL, micros(), ARM_DWT_CYCCNT);
++      WriteSnoopFlushTo(NULL, 0);
++      WriteSnoopOut = NULL;
 +      return;
 +   }
 +#ifdef SNOOP_RESID_H
-+   SnoopSidFold();
++   WriteSnoopSidFold();
 +#endif
-+   snoop_poll(&SnoopState, micros(), ARM_DWT_CYCCNT);
++   snoop_poll(&WriteSnoopState, micros(), ARM_DWT_CYCCNT);
 +#ifdef SNOOP_RESID_H
-+   SnoopSidClockTo(SnoopState.c64_time);
++   WriteSnoopSidClockTo(WriteSnoopState.c64_time);
 +#endif
-+   if (SnoopLocal)
++   if (WriteSnoopLocal)
 +   {  // nobody reads the dongle's own run: its frames are dropped, and the CPU probe would only stall the loop
-+      SnoopState.out_tail = SnoopState.out_head;
++      WriteSnoopState.out_tail = WriteSnoopState.out_head;
 +      return;
 +   }
 +   const uint32_t Now = millis();
-+   if (Now - SnoopLastProbeMs >= SnoopProbeEveryMs)
++   if (Now - WriteSnoopLastProbeMs >= WriteSnoopProbeEveryMs)
 +   {
-+      SnoopLastProbeMs = Now;
-+      snoop_cpu_probe(&SnoopState, SnoopReadCycles, (uint32_t)((uint64_t)F_CPU_ACTUAL * SnoopProbeUs / 1000000u));
++      WriteSnoopLastProbeMs = Now;
++      snoop_cpu_probe(&WriteSnoopState, WriteSnoopReadCycles, (uint32_t)((uint64_t)F_CPU_ACTUAL * WriteSnoopProbeUs / 1000000u));
 +   }
-+   const uint32_t Avail = snoop_out_avail(&SnoopState);
-+   bool Due = Avail && (Avail >= SnoopBatchBytes || Now - SnoopLastSendMs >= SnoopSendEveryMs);
++   const uint32_t Avail = snoop_out_avail(&WriteSnoopState);
++   bool Due = Avail && (Avail >= WriteSnoopBatchBytes || Now - WriteSnoopLastSendMs >= WriteSnoopSendEveryMs);
 +#ifdef FeatTCPListen
-+   if (Avail && !Due && SnoopNagle) Due = SnoopOut->availableForWrite() >= FNET_SOCKET_DEFAULT_SIZE;   // nothing in flight
++   if (Avail && !Due && WriteSnoopNagle) Due = WriteSnoopOut->availableForWrite() >= FNET_SOCKET_DEFAULT_SIZE;   // nothing in flight
 +#endif
 +   if (Due)
 +   {
-+      SnoopSend(SnoopOut);
-+      SnoopLastSendMs = Now;
++      WriteSnoopSend(WriteSnoopOut);
++      WriteSnoopLastSendMs = Now;
 +   }
 +}
 +
@@ -2289,7 +2289,7 @@ index 0000000..bb09183
 +}
 diff --git a/Source/Teensy/snoop/snoop.h b/Source/Teensy/snoop/snoop.h
 new file mode 100644
-index 0000000..b1bbd69
+index 0000000..80c5019
 --- /dev/null
 +++ b/Source/Teensy/snoop/snoop.h
 @@ -0,0 +1,244 @@
@@ -2384,7 +2384,7 @@ index 0000000..b1bbd69
 +
 +/* Compiler barrier.  The ISR and the main loop share one core, so no CPU fence is needed, but the
 + * compiler may move the plain ring accesses across the volatile head/tail ones (GCC 13 did put the
-+ * entry's stores after the head store in SnoopTap). */
++ * entry's stores after the head store in WriteSnoopTap). */
 +#if defined(__GNUC__) || defined(__clang__)
 +#define SNOOP_BARRIER() __asm__ __volatile__("" ::: "memory")
 +#else

@@ -25,7 +25,7 @@ The dongle can share the port with a thumb drive or MIDI interface through a hub
 
 ## What phase 1 already provides
 
-The capture (`SnoopTap`, the ring) and the exact cycle times are what an on-Teensy emulator needs.
+The capture (`WriteSnoopTap`, the ring) and the exact cycle times are what an on-Teensy emulator needs.
 Instead of `snoop_poll` framing them, a consumer in `loop()` (or a low-priority interrupt) would clock
 the emulator to each write's cycle and write the register. That is what `host/sidplay.py`'s
 `SidRenderer.render_to` does, so it is the reference implementation to port.
@@ -161,7 +161,7 @@ touch the library).
     1.6 KB measured in CI (RAM1 free for locals 73276, sn7 74876: the siTDs, the driver object, ~320 bytes of refill
     code); the setup code and the report's strings are in flash.
   * Interrupt masking: only `NVIC_DISABLE_IRQ(IRQ_USBHS)` while the siTDs are linked or unlinked, as the library does when
-    it queues a transfer. No global masking. `isrPHI2` and `SnoopTap` compile to the same code as in sn7 (`tools/armcheck`).
+    it queues a transfer. No global masking. `isrPHI2` and `WriteSnoopTap` compile to the same code as in sn7 (`tools/armcheck`).
 * **The driver (`USBAudioOut.{h,cpp}`, portable parsing in `isoaudio.{h,c}`).** USBHost_t36 offers every interface
   descriptor to every free driver. The driver remembers the AudioControl interface's terminals and units (without
   claiming it), and claims the first AudioStreaming interface with an alternate setting that takes Type I PCM, 2 channels
@@ -172,7 +172,7 @@ touch the library).
   terminal (if any), the volume is set to 0 dB clamped into its `GET_MIN`..`GET_MAX` range and mute is switched off. A
   refused request is noted in the report and skipped, except `SET_INTERFACE`, without which nothing streams.
   Unplugging stops the stream and unlinks the siTDs; plugging back in goes through all of it again.
-* **The source (`WriteSnoop.ino`).** `SnoopAudioFill` asks `SnoopAudioSource` for 48 stereo frames (192 bytes) each
+* **The source (`WriteSnoop.ino`).** `WriteSnoopAudioFill` asks `WriteSnoopAudioSource` for 48 stereo frames (192 bytes) each
   frame, or writes silence when it is NULL. The test tone is a 1 kHz sine at -12 dBFS from a 1024-step table with linear
   interpolation (integer only; measured spurs about -90 dB, tested below -80 dB), phase-continuous across packets. Step 4 sets the source to a
   function that hands over 1 ms of reSID's output; the USB frames and the snoop timeline both run on the Teensy's
@@ -237,8 +237,8 @@ audible (clicks, dropouts, pitch).
 
 ## Step 5 in 0.9-sn14r: the dongle plays on its own
 
-* **No computer.** While a USB audio device is attached and no host capture runs, `SnoopAutoService` (every 250 ms from
-  `SnoopService`) starts a capture of `$D400-$D41C` with no channel (`SnoopLocal`: its frames are dropped, no CPU
+* **No computer.** While a USB audio device is attached and no host capture runs, `WriteSnoopAutoService` (every 250 ms from
+  `WriteSnoopService`) starts a capture of `$D400-$D41C` with no channel (`WriteSnoopLocal`: its frames are dropped, no CPU
   probe) and points the dongle at reSID with the last buffer size (10 ms unless mode 3 set another). Unplugged: the
   capture stops and the dongle source goes back to silence.
 * **Hosts first.** A host's start replaces it (no BYE to anyone); a stop command from a host stops it, and either way

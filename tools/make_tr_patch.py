@@ -8,7 +8,7 @@ core/ to Source/Teensy/snoop/ and firmware/WriteSnoop.{h,ino} to Source/Teensy/,
 small edits that each assert on upstream's text:
 
   TeensyROM.h      #define FeatWriteSnoop (main image only; MinimalBoot never sees it)
-  Teensy.ino       #include "WriteSnoop.h" before ISRs.c, SnoopService() at the top of loop()
+  Teensy.ino       #include "WriteSnoop.h" before ISRs.c, WriteSnoopService() at the top of loop()
   ISRs.c           the tap, after the Kernal Replace snoop and before the PLA decode wait; and the
                    late-interrupt count at the end of the "late" branch (teensyrom-vdrive edits its top)
   SerUSBIO.ino     token 0x6453 in ProcessCommand's always-available switch
@@ -146,7 +146,7 @@ def main():
              "void loop()\n{\n",
              "void loop()\n{\n"
              "#ifdef FeatWriteSnoop\n"
-             "   SnoopService(); //teensyrom-snoop: drain the capture ring, send frames\n"
+             "   WriteSnoopService(); //teensyrom-snoop: drain the capture ring, send frames\n"
              "#endif\n")
 
         edit(tree, f"{T}/MinimalBoot/Common/ISRs.c",
@@ -158,9 +158,9 @@ def main():
              "#endif\n"
              "\n"
              "#ifdef FeatWriteSnoop\n"
-             "   //teensyrom-snoop: a write to a watched page; SnoopTap waits for the data (nS_DataSetup)\n"
+             "   //teensyrom-snoop: a write to a watched page; WriteSnoopTap waits for the data (nS_DataSetup)\n"
              "   //  only when the address is watched.  After the snoops above, so their timing is unchanged.\n"
-             "   if (!R_Wn && SnoopHot.page[Address >> 8]) SnoopTap(Address);\n"
+             "   if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);\n"
              "#endif\n")
 
         edit(tree, f"{T}/MinimalBoot/Common/ISRs.c",
@@ -172,7 +172,7 @@ def main():
              "         }\n"
              "      #endif\n"
              "      #ifdef FeatWriteSnoop\n"
-             "         snoop_isr_late(&SnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)\n"
+             "         snoop_isr_late(&WriteSnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)\n"
              "      #endif\n"
              "   }\n")
 
@@ -181,8 +181,8 @@ def main():
              "      case ResetC64Token:   //Reset C64\n",
              "   #endif\n"
              "   #ifdef FeatWriteSnoop\n"
-             "      case SnoopToken: //teensyrom-snoop: start/stop/status of the write capture (works while a program runs)\n"
-             "         SnoopCommand();\n"
+             "      case WriteSnoopToken: //teensyrom-snoop: start/stop/status of the write capture (works while a program runs)\n"
+             "         WriteSnoopCommand();\n"
              "         return;\n"
              "   #endif\n"
              "      case ResetC64Token:   //Reset C64\n")

@@ -1,5 +1,5 @@
 // The firmware glue (firmware/WriteSnoop.h + .ino) compiled as C++ against host stubs of the
-// TeensyROM pieces it uses.  Runs a scenario through SnoopCommand / the ISR tap / SnoopService
+// TeensyROM pieces it uses.  Runs a scenario through WriteSnoopCommand / the ISR tap / WriteSnoopService
 // and writes each channel's bytes to build/ for tests/test_fw.py to decode.
 #include <cstdint>
 #include <cstdio>
@@ -34,7 +34,7 @@ uint8_t DataPortWaitRead() { return BusData; }
 // the CPU probe's counter reads: 6 cycles each, and an interrupt of 300 cycles every 50 reads
 static uint32_t ProbeReads = 0;
 static uint32_t HostCycles() { ARM_DWT_CYCCNT += 6; if (++ProbeReads % 50 == 0) ARM_DWT_CYCCNT += 300; return ARM_DWT_CYCCNT; }
-#define SnoopCycles() HostCycles()
+#define WriteSnoopCycles() HostCycles()
 
 class Stream {
 public:
@@ -187,10 +187,10 @@ static uint32_t LateBy = 0;   // the next Cycle() comes this many CPU cycles lat
 static void Cycle(uint16_t Address, bool R_Wn, uint8_t Data)
 {
    ARM_DWT_CYCCNT += 609;               // ~one PAL cycle at 600 MHz
-   if (LateBy) { ARM_DWT_CYCCNT += LateBy; snoop_isr_late(&SnoopHot, 609 + LateBy); LateBy = 0; }
+   if (LateBy) { ARM_DWT_CYCCNT += LateBy; snoop_isr_late(&WriteSnoopHot, 609 + LateBy); LateBy = 0; }
    StartCycCnt = ARM_DWT_CYCCNT;
    BusData = Data;
-   if (!R_Wn && SnoopHot.page[Address >> 8]) SnoopTap(Address);
+   if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 }
 
 // ProcessCommand: lead byte 0x64 then the token's second byte
@@ -199,7 +199,7 @@ static void Command(Stream *ch, const std::vector<uint8_t> &bytes)
    ch->feed(bytes);
    CmdChannel = ch;
    if (ch->read() != 0x64 || ch->read() != 0x53) { fprintf(stderr, "bad command lead\n"); exit(1); }
-   SnoopCommand();
+   WriteSnoopCommand();
 }
 
 #ifdef SNOOP_RESID_H
@@ -216,9 +216,9 @@ static void Loop(int n = 1)
    for (int i = 0; i < n; i++)
    {
       NowUs += 500;
-      SnoopService();
+      WriteSnoopService();
 #ifdef SNOOP_RESID_H
-      if (SidLogging) SidLog.push_back({SnoopSidAt, 0x10000, 0});
+      if (SidLogging) SidLog.push_back({WriteSnoopSidAt, 0x10000, 0});
 #endif
    }
 }
@@ -246,7 +246,7 @@ static void Dump(const char *path, const Stream &s)
 int main()
 {
 #ifdef SNOOP_RESID_H
-   SnoopAuto = false;   // the dongle's own capture: section 11; the others plug the dongle in with hosts' runs
+   WriteSnoopAuto = false;   // the dongle's own capture: section 11; the others plug the dongle in with hosts' runs
 #endif
    tcpClient.assigned = tcpClient.up = true;   // a client on 2112
    // 1. serial: start SID $D400-$D41C, gap 32; a register dump, reads and other writes ignored
@@ -277,16 +277,16 @@ int main()
       Stream Third;
       Command(&Third, {0x64, 0x53, 1, 1, 0x00, 0x00, 0xFF, 0xFF, 0, 0});
       CHECK(Third.out.size() >= 2 && Third.out[0] == 0x7F && Third.out[1] == 0x9B);
-      CHECK(SnoopState.running && SnoopOut == &tcpClient);
+      CHECK(WriteSnoopState.running && WriteSnoopOut == &tcpClient);
    }
    Cycle(0xD418, false, 0xAA);
    Loop(10);
    // 3. the TCP client goes away: the run stops by itself
    tcpClient.up = false;
    Loop();
-   CHECK(!SnoopState.running && SnoopOut == NULL);
+   CHECK(!WriteSnoopState.running && WriteSnoopOut == NULL);
    Cycle(0xD418, false, 1);
-   CHECK(SnoopHot.head == SnoopHot.tail);
+   CHECK(WriteSnoopHot.head == WriteSnoopHot.tail);
    Dump("build/fw_tcp.bin", tcpClient);
    // 4. refusals
    Stream Other;
@@ -301,7 +301,7 @@ int main()
    CHECK(txt.find("1-16 ranges") != std::string::npos);
    CHECK(txt.find("unknown op") != std::string::npos);
    CHECK(txt.find("Timeout!") != std::string::npos);
-   CHECK(!SnoopState.running);
+   CHECK(!WriteSnoopState.running);
    // 5. NTSC clock, and stop over the same channel
    IO1[wRegVid_TOD_Clks] = rvtcNTSC;
    Stream Ntsc;
@@ -311,22 +311,22 @@ int main()
    Cycle(0xD418, false, 0x0F);
    Loop();
    Command(&Ntsc, {0x64, 0x53, 0});
-   CHECK(!SnoopState.running && SnoopOut == NULL);
+   CHECK(!WriteSnoopState.running && WriteSnoopOut == NULL);
    Dump("build/fw_ntsc.bin", Ntsc);
    // 6. USB serial: the host closes the port (DTR drops) -> the run stops; DTR never up -> it runs on
    IO1[wRegVid_TOD_Clks] = 0;
    Serial.out.clear();
    Command(&Serial, {0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});
    Loop();
-   CHECK(SnoopState.running);
+   CHECK(WriteSnoopState.running);
    Serial.line = false;
    Loop();
-   CHECK(!SnoopState.running && SnoopOut == NULL);
+   CHECK(!WriteSnoopState.running && WriteSnoopOut == NULL);
    Command(&Serial, {0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});
    Loop(3);
-   CHECK(SnoopState.running);
+   CHECK(WriteSnoopState.running);
    Command(&Serial, {0x64, 0x53, 0});
-   CHECK(!SnoopState.running);
+   CHECK(!WriteSnoopState.running);
    // 7. batching: USB serial sends at most every 20 ms (each write is a USB transfer with interrupts off),
    //    TCP at once, and the start command's last byte sets the interval
    {
@@ -358,36 +358,36 @@ int main()
       tcpClient = EthernetClient();                     // a client on 2112, idle
       tcpClient.assigned = tcpClient.up = true;
       NetListenEnable = false;
-      SnoopServer.offer({0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});
+      WriteSnoopServer.offer({0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});
       Loop(3);
-      CHECK(!SnoopState.running && SnoopServer.has);   // Ethernet not up: not even listening
+      CHECK(!WriteSnoopState.running && WriteSnoopServer.has);   // Ethernet not up: not even listening
       NetListenEnable = true;
       Loop();
-      CHECK(SnoopState.running && SnoopOut == (Stream *)&SnoopClient);
-      CHECK(SnoopClient.out.size() >= 2 && SnoopClient.out[0] == 0xCC && SnoopClient.out[1] == 0x64);
+      CHECK(WriteSnoopState.running && WriteSnoopOut == (Stream *)&WriteSnoopClient);
+      CHECK(WriteSnoopClient.out.size() >= 2 && WriteSnoopClient.out[0] == 0xCC && WriteSnoopClient.out[1] == 0x64);
       for (int k = 0; k < 6; k++) { Cycle(0xD418, false, (uint8_t)(0x30 + k)); Loop(); }
       Command(&tcpClient, {0x64, 0x53, 2});            // a command on 2112: answered there, the stream stays put
       CHECK(tcpClient.out.size() == 2 && tcpClient.out[0] == 0xCC);
-      CHECK(SnoopOut == (Stream *)&SnoopClient);
-      SnoopClient.feed({0x00, 0x64});                  // junk, then a lead whose token comes later
+      CHECK(WriteSnoopOut == (Stream *)&WriteSnoopClient);
+      WriteSnoopClient.feed({0x00, 0x64});                  // junk, then a lead whose token comes later
       Loop();
-      CHECK(SnoopClient.available() == 1);
-      SnoopClient.feed({0x55});                        // ping: not served on the data port
+      CHECK(WriteSnoopClient.available() == 1);
+      WriteSnoopClient.feed({0x55});                        // ping: not served on the data port
       Loop();
-      std::string txt(SnoopClient.out.begin(), SnoopClient.out.end());
+      std::string txt(WriteSnoopClient.out.begin(), WriteSnoopClient.out.end());
       CHECK(txt.find("only the snoop command") != std::string::npos);
-      SnoopClient.feed({0x64, 0x53, 2});               // status over the data port
+      WriteSnoopClient.feed({0x64, 0x53, 2});               // status over the data port
       for (int k = 0; k < 4; k++) { Cycle(0xD418, false, (uint8_t)(0x40 + k)); Loop(); }
       Loop(10);
-      Dump("build/fw_dataport.bin", SnoopClient);
-      SnoopClient.up = false;                          // the client goes: the run stops, the slot frees
+      Dump("build/fw_dataport.bin", WriteSnoopClient);
+      WriteSnoopClient.up = false;                          // the client goes: the run stops, the slot frees
       Loop();
-      CHECK(!SnoopState.running && SnoopOut == NULL && !SnoopClient);
-      SnoopServer.offer({0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});   // and the next one is taken
+      CHECK(!WriteSnoopState.running && WriteSnoopOut == NULL && !WriteSnoopClient);
+      WriteSnoopServer.offer({0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});   // and the next one is taken
       Loop();
-      CHECK(SnoopState.running && SnoopOut == (Stream *)&SnoopClient);
-      Command(&SnoopClient, {0x64, 0x53, 0});
-      CHECK(!SnoopState.running);
+      CHECK(WriteSnoopState.running && WriteSnoopOut == (Stream *)&WriteSnoopClient);
+      Command(&WriteSnoopClient, {0x64, 0x53, 0});
+      CHECK(!WriteSnoopState.running);
    }
 
    // 10. the USB audio dongle: 64 53 03 mode switches the source between silence and the 1 kHz tone, and reports
@@ -396,10 +396,10 @@ int main()
       Command(&Au, {0x64, 0x53, 3, 2});                   // report: nothing plugged in
       CHECK(Au.out.size() > 2 && Au.out[0] == 0xCC && Au.out[1] == 0x64);
       CHECK(Text(Au).find("Snoop audio: silence; no USB audio device\n") != std::string::npos);
-      std::vector<uint8_t> p = SnoopDongle.Frame();
+      std::vector<uint8_t> p = WriteSnoopDongle.Frame();
       CHECK(p == std::vector<uint8_t>(192, 0));          // silence, all the same
 
-      SnoopDongle.plug();
+      WriteSnoopDongle.plug();
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 1});                   // tone on
       std::string t = Text(Au);
@@ -412,7 +412,7 @@ int main()
       std::vector<uint8_t> All, Want(192 * 1000);
       for (int f = 0; f < 1000; f++)
       {
-         p = SnoopDongle.Frame();
+         p = WriteSnoopDongle.Frame();
          CHECK(p.size() == 192);
          All.insert(All.end(), p.begin(), p.end());
          if (f == 499)
@@ -437,25 +437,25 @@ int main()
       Command(&Serial, {0x64, 0x53, 1, 1, 0x18, 0xD4, 0x18, 0xD4, 0, 0});
       Loop();
       Command(&Serial, {0x64, 0x53, 3, 2});
-      CHECK(SnoopState.running && SnoopOut == (Stream *)&Serial);
-      CHECK(Samples(SnoopDongle.Frame(), 0) != std::vector<int16_t>(48, 0));
+      CHECK(WriteSnoopState.running && WriteSnoopOut == (Stream *)&Serial);
+      CHECK(Samples(WriteSnoopDongle.Frame(), 0) != std::vector<int16_t>(48, 0));
       Command(&Serial, {0x64, 0x53, 0});
 
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 0});                   // tone off: silence
       CHECK(Text(Au).find("Snoop audio: silence; 0020:0B21") != std::string::npos);
-      CHECK(SnoopDongle.Frame() == std::vector<uint8_t>(192, 0));
+      CHECK(WriteSnoopDongle.Frame() == std::vector<uint8_t>(192, 0));
       // volumes in dB with one decimal: the dongle's range, a refused rate request
-      SnoopDongle.state.volume = -1 * 256 - 128; SnoopDongle.state.vol_min = -15360; SnoopDongle.state.vol_max = 6 * 256 + 13;
-      SnoopDongle.state.failed_step = 2;
+      WriteSnoopDongle.state.volume = -1 * 256 - 128; WriteSnoopDongle.state.vol_min = -15360; WriteSnoopDongle.state.vol_max = 6 * 256 + 13;
+      WriteSnoopDongle.state.failed_step = 2;
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 2});
       CHECK(Text(Au).find("; volume -1.5 dB (-60.0..6.1), unmuted; SET_CUR rate failed\n") != std::string::npos);
-      SnoopDongle.state.volume = -12; SnoopDongle.state.failed_step = 0;   // -0.05 dB rounds to 0.0, not -0.0
+      WriteSnoopDongle.state.volume = -12; WriteSnoopDongle.state.failed_step = 0;   // -0.05 dB rounds to 0.0, not -0.0
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 2});
       CHECK(Text(Au).find("; volume 0.0 dB (") != std::string::npos);
-      SnoopDongle.state.volume = 0; SnoopDongle.state.vol_min = -45 * 256; SnoopDongle.state.vol_max = 0;
+      WriteSnoopDongle.state.volume = 0; WriteSnoopDongle.state.vol_min = -45 * 256; WriteSnoopDongle.state.vol_max = 0;
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 7});                   // bad mode: refused, nothing changes
       CHECK(Au.out[0] == 0x7F && Au.out[1] == 0x9B && Text(Au).find("mode 0 silence, 1 tone, 2 report") != std::string::npos);
@@ -476,14 +476,14 @@ int main()
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 3, 10});               // the SID: refused without reSID, its byte still read
       CHECK(Au.out[0] == 0x7F && Au.out[1] == 0x9B && Text(Au).find("no SID emulator in this build") != std::string::npos);
-      CHECK(SnoopAudioSource == NULL);
+      CHECK(WriteSnoopAudioSource == NULL);
       CHECK(!Au.available());
 #endif
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3});                      // cut short
       CHECK(Text(Au).find("Timeout!") != std::string::npos);
-      SnoopDongle.unplug();
-      SnoopDongle.state.last_reject = ISOAUDIO_ASYNC;      // an asynchronous one was offered meanwhile
+      WriteSnoopDongle.unplug();
+      WriteSnoopDongle.state.last_reject = ISOAUDIO_ASYNC;      // an asynchronous one was offered meanwhile
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 2});
       CHECK(Text(Au).find("no USB audio device (one was offered: asynchronous, not supported)") != std::string::npos);
@@ -494,20 +494,20 @@ int main()
    //    emulated up to "now", the samples equal to reSID driven directly with the same writes
    {
       static std::vector<short> Got;
-      SnoopSidSink = [](const short *p, int n) { Got.insert(Got.end(), p, p + n); };
+      WriteSnoopSidSink = [](const short *p, int n) { Got.insert(Got.end(), p, p + n); };
       IO1[wRegVid_TOD_Clks] = 0;
       Stream Sid;
-      SnoopDongle.plug();
+      WriteSnoopDongle.plug();
       Command(&Sid, {0x64, 0x53, 3, 3, 0});               // the dongle plays the SID, 10 ms buffer (0 = default)
       CHECK(Text(Sid).find("Snoop audio: SID (reSID 6581), 10 ms buffer, no capture running; 0020:0B21") != std::string::npos);
-      CHECK(SnoopAudioSource == SnoopSidSource && SnoopSidRing.target == 480 && SnoopSidRing.trim_above == 1440);
-      CHECK(SnoopDongle.Frame() == std::vector<uint8_t>(192, 0));   // nothing rendered yet: silence
+      CHECK(WriteSnoopAudioSource == WriteSnoopSidSource && WriteSnoopSidRing.target == 480 && WriteSnoopSidRing.trim_above == 1440);
+      CHECK(WriteSnoopDongle.Frame() == std::vector<uint8_t>(192, 0));   // nothing rendered yet: silence
       // What the dongle plays: packets taken whenever 10 ms + a packet are buffered (the interrupt keeps up)
       static std::vector<short> Played;
       auto Drain = [&]() {
-         while (isoaudio_ring_fill(&SnoopSidRing) >= 480 + 48)
+         while (isoaudio_ring_fill(&WriteSnoopSidRing) >= 480 + 48)
          {
-            std::vector<uint8_t> p = SnoopDongle.Frame();
+            std::vector<uint8_t> p = WriteSnoopDongle.Frame();
             std::vector<int16_t> L = Samples(p, 0), R = Samples(p, 1);
             CHECK(L == R);
             Played.insert(Played.end(), L.begin(), L.end());
@@ -515,8 +515,8 @@ int main()
       };
       Sid.out.clear();
       Command(&Sid, {0x64, 0x53, 1, 1, 0x00, 0xD4, 0x1C, 0xD4, 0, 0});
-      CHECK(SnoopState.on_write == SnoopSidWrite);
-      SnoopState.on_write = [](void *c, uint64_t t, uint16_t a, uint8_t d) { SidLog.push_back({t, a, d}); SnoopSidWrite(c, t, a, d); };
+      CHECK(WriteSnoopState.on_write == WriteSnoopSidWrite);
+      WriteSnoopState.on_write = [](void *c, uint64_t t, uint16_t a, uint8_t d) { SidLog.push_back({t, a, d}); WriteSnoopSidWrite(c, t, a, d); };
       SidLogging = true;
       const std::vector<std::pair<uint16_t, uint8_t>> Tune = {
          {0xD418, 0x0F}, {0xD405, 0x09}, {0xD406, 0xF0}, {0xD400, 0xD6}, {0xD401, 0x1C}, {0xD404, 0x11},
@@ -538,7 +538,7 @@ int main()
       // reSID driven directly with what the consumer was given, to the time it emulated
       reSID::SID Ref;
       Ref.set_chip_model(reSID::MOS6581);
-      Ref.set_sampling_parameters(SnoopPhi2Hz(), reSID::SAMPLE_FAST, SnoopSidRate);
+      Ref.set_sampling_parameters(WriteSnoopPhi2Hz(), reSID::SAMPLE_FAST, WriteSnoopSidRate);
       Ref.reset();
       std::vector<short> Want;
       short Buf[256];
@@ -556,7 +556,7 @@ int main()
          Writes++;
          if (e.a - 0xD400u < 0x20u) { ClockTo(e.t); Ref.write(e.a & 0x1F, e.d); }
       }
-      ClockTo(SnoopSidAt);
+      ClockTo(WriteSnoopSidAt);
       int Peak = 0;
       for (short v : Got) Peak = std::max(Peak, v < 0 ? -(int)v : (int)v);
       CHECK(Writes == Tune.size() - 1 + Extra);   // all but $D020 ($D41A is in the range: reSID ignores it)
@@ -574,44 +574,44 @@ int main()
       // the dongle got the same samples, in order, from the first one, in whole packets
       CHECK(Played.size() >= Got.size() - 480 - 48 && Played.size() % 48 == 0);
       CHECK(std::equal(Played.begin(), Played.end(), Got.begin()));
-      CHECK(SnoopSidUnderruns == 0 && SnoopSidRing.trimmed == 0 && SnoopSidRing.dropped == 0);
+      CHECK(WriteSnoopSidUnderruns == 0 && WriteSnoopSidRing.trimmed == 0 && WriteSnoopSidRing.dropped == 0);
       Stream Au;
       Command(&Au, {0x64, 0x53, 3, 2});
       const std::string t = Text(Au);
       CHECK(t.find("Snoop audio: SID (reSID 6581), 10 ms buffer, no capture running; 0020:0B21") != std::string::npos);
       CHECK(t.find("; SID buffered ") != std::string::npos && t.find(" ms, underruns 0, trimmed 0.0 ms, dropped 0.0 ms\n") != std::string::npos);
       // the rest plays out, then the last sample is held (no click); with no capture running that is no underrun
-      while (isoaudio_ring_fill(&SnoopSidRing) >= 48) SnoopDongle.Frame();
-      std::vector<int16_t> Tail = Samples(SnoopDongle.Frame(), 0);
-      CHECK(Tail.back() == Got.back() && SnoopSidUnderruns == 0);
-      CHECK(Samples(SnoopDongle.Frame(), 0) == std::vector<int16_t>(48, Got.back()));
+      while (isoaudio_ring_fill(&WriteSnoopSidRing) >= 48) WriteSnoopDongle.Frame();
+      std::vector<int16_t> Tail = Samples(WriteSnoopDongle.Frame(), 0);
+      CHECK(Tail.back() == Got.back() && WriteSnoopSidUnderruns == 0);
+      CHECK(Samples(WriteSnoopDongle.Frame(), 0) == std::vector<int16_t>(48, Got.back()));
       // a second capture: the counts start again; a packet that finds the buffer short during it is an underrun,
       // and the next pass puts it, the lowest fill and the trimmed samples into STATUS (version 8)
-      SnoopSidRing.trimmed = 77;
-      SnoopSidUnderruns = 5;
+      WriteSnoopSidRing.trimmed = 77;
+      WriteSnoopSidUnderruns = 5;
       Command(&Au, {0x64, 0x53, 1, 1, 0x00, 0xD4, 0x1C, 0xD4, 0, 0});
-      CHECK(SnoopSidUnderruns == 0 && SnoopSidRing.trimmed == 0 && SnoopState.audio_low == SNOOP_AUDIO_NONE);
+      CHECK(WriteSnoopSidUnderruns == 0 && WriteSnoopSidRing.trimmed == 0 && WriteSnoopState.audio_low == SNOOP_AUDIO_NONE);
       Cycle(0xD418, false, 0x0F);
       ARM_DWT_CYCCNT += 609u * 30000u;                  // ~29 ms of C64 time
       Loop();
-      CHECK(isoaudio_ring_fill(&SnoopSidRing) > 1440);  // above target + 20 ms: the next packet trims
-      SnoopDongle.Frame();
-      const uint32_t Trimmed = SnoopSidRing.trimmed;
-      CHECK(Trimmed > 0 && isoaudio_ring_fill(&SnoopSidRing) == 480 - 48);
-      for (int k = 0; k < 10; k++) SnoopDongle.Frame(); // 9 take the 432 left, the 10th is short
-      CHECK(SnoopSidUnderruns == 1);
+      CHECK(isoaudio_ring_fill(&WriteSnoopSidRing) > 1440);  // above target + 20 ms: the next packet trims
+      WriteSnoopDongle.Frame();
+      const uint32_t Trimmed = WriteSnoopSidRing.trimmed;
+      CHECK(Trimmed > 0 && isoaudio_ring_fill(&WriteSnoopSidRing) == 480 - 48);
+      for (int k = 0; k < 10; k++) WriteSnoopDongle.Frame(); // 9 take the 432 left, the 10th is short
+      CHECK(WriteSnoopSidUnderruns == 1);
       Loop();
-      CHECK(SnoopState.audio_under == 1 && SnoopState.audio_trim == Trimmed && SnoopState.audio_low == 0);
+      CHECK(WriteSnoopState.audio_under == 1 && WriteSnoopState.audio_trim == Trimmed && WriteSnoopState.audio_low == 0);
       Command(&Au, {0x64, 0x53, 2});                      // STATUS now: sent, then cleared
-      CHECK(SnoopState.audio_under == 0 && SnoopState.audio_trim == 0 && SnoopState.audio_low == SNOOP_AUDIO_NONE);
+      CHECK(WriteSnoopState.audio_under == 0 && WriteSnoopState.audio_trim == 0 && WriteSnoopState.audio_low == SNOOP_AUDIO_NONE);
       Command(&Au, {0x64, 0x53, 0});
       Dump("build/fw_sid_dongle.bin", Au);
       // a new buffer size: the ring starts again; mode 0 stops the feed
       Command(&Au, {0x64, 0x53, 3, 3, 200});              // clamped to 60 ms
-      CHECK(SnoopSidMs == 60 && SnoopSidRing.target == 2880 && SnoopSidRing.trim_above == 5760 && SnoopSidUnderruns == 0);
+      CHECK(WriteSnoopSidMs == 60 && WriteSnoopSidRing.target == 2880 && WriteSnoopSidRing.trim_above == 5760 && WriteSnoopSidUnderruns == 0);
       Command(&Au, {0x64, 0x53, 3, 0});
-      CHECK(SnoopAudioSource == NULL && !SnoopSidFeed);
-      SnoopDongle.unplug();
+      CHECK(WriteSnoopAudioSource == NULL && !WriteSnoopSidFeed);
+      WriteSnoopDongle.unplug();
       printf("fw_host: SID to the dongle: %zu samples in %zu packets, equal to reSID's output\n", Played.size(), Played.size() / 48);
    }
 #endif
@@ -620,27 +620,27 @@ int main()
    // 11. the dongle plays the SID on its own: a capture with no channel while it is attached and no host captures;
    //     a host's run takes over and the dongle's comes back after it; unplugged, or audio mode 0/1: stopped
    {
-      SnoopSidSink = NULL;
-      SnoopState.on_write = NULL;
-      SnoopSidMs = SnoopSidDefaultMs;                   // section 9 left 60 ms (the dongle's own run keeps the last one)
+      WriteSnoopSidSink = NULL;
+      WriteSnoopState.on_write = NULL;
+      WriteSnoopSidMs = WriteSnoopSidDefaultMs;                   // section 9 left 60 ms (the dongle's own run keeps the last one)
       auto Wait = [](int ms) { Loop(ms * 2 + 2); };      // Loop: 0.5 ms a pass; the check runs every 250 ms
-      CHECK(!SnoopState.running && SnoopAudioSource == NULL);
-      SnoopAuto = true;
+      CHECK(!WriteSnoopState.running && WriteSnoopAudioSource == NULL);
+      WriteSnoopAuto = true;
       Wait(300);
-      CHECK(!SnoopState.running);                       // no dongle: nothing
-      SnoopDongle.plug();
+      CHECK(!WriteSnoopState.running);                       // no dongle: nothing
+      WriteSnoopDongle.plug();
       Wait(300);
-      CHECK(SnoopState.running && SnoopLocal && SnoopOut == NULL && SnoopAudioSource == SnoopSidSource);
-      CHECK(SnoopState.on_write == SnoopSidWrite && SnoopState.nranges == 1 && SnoopState.ranges[0].first == 0xD400 &&
-            SnoopState.ranges[0].last == 0xD41C && SnoopState.phi2_hz == 985248);
+      CHECK(WriteSnoopState.running && WriteSnoopLocal && WriteSnoopOut == NULL && WriteSnoopAudioSource == WriteSnoopSidSource);
+      CHECK(WriteSnoopState.on_write == WriteSnoopSidWrite && WriteSnoopState.nranges == 1 && WriteSnoopState.ranges[0].first == 0xD400 &&
+            WriteSnoopState.ranges[0].last == 0xD41C && WriteSnoopState.phi2_hz == 985248);
       const std::vector<std::pair<uint16_t, uint8_t>> Note = {
          {0xD418, 0x0F}, {0xD405, 0x09}, {0xD406, 0xF0}, {0xD400, 0xD6}, {0xD401, 0x1C}, {0xD404, 0x21}};
       for (auto &w : Note) { Cycle(w.first, false, w.second); Loop(); }
       for (int k = 0; k < 40; k++) { ARM_DWT_CYCCNT += 609u * 1000u; Loop(); }   // ~40 ms of C64 time
-      CHECK(SnoopState.out_head == SnoopState.out_tail); // its frames go nowhere
+      CHECK(WriteSnoopState.out_head == WriteSnoopState.out_tail); // its frames go nowhere
       int Peak = 0;
-      while (isoaudio_ring_fill(&SnoopSidRing) >= 480 + 48)   // played once the 10 ms target is buffered
-         for (int16_t v : Samples(SnoopDongle.Frame(), 0)) Peak = std::max(Peak, std::abs((int)v));
+      while (isoaudio_ring_fill(&WriteSnoopSidRing) >= 480 + 48)   // played once the 10 ms target is buffered
+         for (int16_t v : Samples(WriteSnoopDongle.Frame(), 0)) Peak = std::max(Peak, std::abs((int)v));
       CHECK(Peak > 1000);                               // the sawtooth plays
       Stream Au;
       Command(&Au, {0x64, 0x53, 3, 2});
@@ -648,39 +648,39 @@ int main()
       // a host's capture takes over (its own ranges), and when it ends the dongle's own starts again
       Stream Host;
       Command(&Host, {0x64, 0x53, 1, 1, 0x20, 0xD0, 0x20, 0xD0, 0, 0});
-      CHECK(SnoopState.running && !SnoopLocal && SnoopOut == &Host && SnoopState.ranges[0].first == 0xD020);
+      CHECK(WriteSnoopState.running && !WriteSnoopLocal && WriteSnoopOut == &Host && WriteSnoopState.ranges[0].first == 0xD020);
       Wait(300);
-      CHECK(SnoopOut == &Host && !SnoopLocal);
+      CHECK(WriteSnoopOut == &Host && !WriteSnoopLocal);
       Command(&Host, {0x64, 0x53, 0});
-      CHECK(!SnoopState.running && !SnoopLocal);
+      CHECK(!WriteSnoopState.running && !WriteSnoopLocal);
       Wait(300);
-      CHECK(SnoopState.running && SnoopLocal);
+      CHECK(WriteSnoopState.running && WriteSnoopLocal);
       // the video standard changes (loop() rechecks it): restarted on the NTSC clock
       IO1[wRegVid_TOD_Clks] = rvtcNTSC;
       Wait(300);
-      CHECK(SnoopState.running && SnoopLocal && SnoopState.phi2_hz == 1022727);
+      CHECK(WriteSnoopState.running && WriteSnoopLocal && WriteSnoopState.phi2_hz == 1022727);
       IO1[wRegVid_TOD_Clks] = 0;
       Wait(300);
       // unplugged: stopped, silence
-      SnoopDongle.unplug();
+      WriteSnoopDongle.unplug();
       Wait(300);
-      CHECK(!SnoopState.running && !SnoopLocal && SnoopAudioSource == NULL);
+      CHECK(!WriteSnoopState.running && !WriteSnoopLocal && WriteSnoopAudioSource == NULL);
       // plugged again: on again; the tone switches it off and stays on, mode 3 brings the SID back
-      SnoopDongle.plug();
+      WriteSnoopDongle.plug();
       Wait(300);
-      CHECK(SnoopLocal);
+      CHECK(WriteSnoopLocal);
       Command(&Au, {0x64, 0x53, 3, 1});
       Wait(300);
-      CHECK(!SnoopState.running && !SnoopLocal && SnoopAudioSource == SnoopToneSource);
+      CHECK(!WriteSnoopState.running && !WriteSnoopLocal && WriteSnoopAudioSource == WriteSnoopToneSource);
       Wait(300);
-      CHECK(!SnoopState.running);
+      CHECK(!WriteSnoopState.running);
       Command(&Au, {0x64, 0x53, 3, 3, 0});
       Wait(300);
-      CHECK(SnoopLocal && SnoopAudioSource == SnoopSidSource);
+      CHECK(WriteSnoopLocal && WriteSnoopAudioSource == WriteSnoopSidSource);
       Command(&Au, {0x64, 0x53, 3, 0});
       Wait(300);
-      CHECK(!SnoopState.running && SnoopAudioSource == NULL);
-      SnoopDongle.unplug();
+      CHECK(!WriteSnoopState.running && WriteSnoopAudioSource == NULL);
+      WriteSnoopDongle.unplug();
       printf("fw_host: the dongle's own capture: on with the dongle, off without it, peak %d\n", Peak);
    }
 #endif

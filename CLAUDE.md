@@ -7,7 +7,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 ## Rules
 * `core/` is C99 and must stay C++-clean (the firmware compiles it as C++). Every function is `SNOOP_COLD`
   (FLASHMEM on the Teensy: code defaults to RAM1 there, which is scarce). Only `snoop_isr_match` /
-  `snoop_isr_store` (inline) and `SnoopTap` run in the ISR; `snoop_hot_t` must stay in DTCM.
+  `snoop_isr_store` (inline) and `WriteSnoopTap` run in the ISR; `snoop_hot_t` must stay in DTCM.
   Keep `SNOOP_BARRIER()` around the ring's head/tail updates (GCC moved the entry stores past head without it).
 * Keep the ISR hook a single byte-load test. After any change near it, check the `isrPHI2` prologue:
   `tools/armcheck/build.sh` prints the saved registers (stock: `{r3-r9, sl, fp, lr}`), CI prints the
@@ -46,7 +46,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 ## Status
 Builds with Teensyduino 1.61 in CI (the `firmware` job uploads the `.hex`; pjrc.com is not reachable from the cloud
 container, so build there or with `tools/armcheck`). Upstream base `3f55a87b` (0.9.0.1; from sn13, was `6518b966`, teensyrom-vdrive 0.9.0.45's). Upstream's own debug
-`SnoopHot`/`SnoopTap` (DbgSnoopTap, off by default) clash with ours: don't build both.
+tap (`DbgSnoopTap`, off by default) uses `SnoopHot`/`SnoopTap`/`Snoop*`: ours are `WriteSnoop*` (from sn16) so both build together.
 0.9.0.1-sn13r: the rebase onto `3f55a87b` (USBHost_t36 moved to `MinimalBoot/Common/`), built locally, not yet on hardware.
 **0.9-sn1 works on hardware** (owner, TCP and USB serial), but USB serial glitched cartridge games: every USB
 transfer in the Teensy core runs with all interrupts off. 0.9-sn2 batches USB sends (20 ms): Ms. Pac-Man still
@@ -64,7 +64,7 @@ USB isolator). Keep USB writes few and large.
 Host only (no SNREV change): `trsid.py` live latency is automatic by default (`LivePlayer`: 99th percentile of frame
 arrival delay over 6 s + 10 ms, 15-500 ms, slewed), FIFO 30 ms, `sounddevice` low latency. The old fixed 250 ms on TCP
 was the lag the owner heard. Not yet on hardware.
-0.9-sn4: snoop's own TCP data port 2113 (`SnoopDataPortService`; the clients try it first, then 2112); host-tested, not
+0.9-sn4: snoop's own TCP data port 2113 (`WriteSnoopDataPortService`; the clients try it first, then 2112); host-tested, not
 on hardware. 0.9-sn5: that port is 6581 instead of 2113 (sn4 firmware: the clients fall back to 2112). NativeEthernet's `EthernetServer::available()` blocks up to 10 s for a new client's first bytes.
 0.9-sn6 (phase 2 step 1): the main-loop CPU probe (`snoop_cpu_probe`, 1 ms every 100 ms while a capture runs, STATUS v4,
 `trsid.py --isr` prints `CPU free`). It touches no ISR code. On hardware (owner, menu idle, TCP): 60.9% free, longest
@@ -92,9 +92,9 @@ Ms. Pac-Man, TCP): reSID 26.0% of the time, CPU free 48.7%, no late phi2; the pl
 confirmed). Step 2 done; next is step 3, the USB audio host driver.
 0.9-sn8 (phase 2 step 3): isochronous OUT (siTDs) in the bundled USBHost_t36, the `USBAudioOut` UAC1 driver (16-bit stereo
 48 kHz, the owner's AB13X dongle `0020:0b21`), and command `64 53 03 mode` (protocol 6; 0 silence, 1 a 1 kHz tone,
-2 report; answered with Ack and a text line; `trsnoop.py --tone on|off|status`). The source is `SnoopAudioSource`
+2 report; answered with Ack and a text line; `trsnoop.py --tone on|off|status`). The source is `WriteSnoopAudioSource`
 (192 bytes a frame from the USBHS interrupt): step 4 points it at reSID. Host-tested, compiles for the M7 (also with
-vdrive, both orders; `isrPHI2`/`SnoopTap` identical to sn7) and builds in CI with Teensyduino 1.61: main image RAM1 free for
+vdrive, both orders; `isrPHI2`/`WriteSnoopTap` identical to sn7) and builds in CI with Teensyduino 1.61: main image RAM1 free for
 locals 73276 (sn7: 74876). **Not yet on hardware**: the owner's
 checklist is in docs/USB-AUDIO.md ("Trying it on hardware"). Open risks: the embedded TT running siTDs, UPI for siTD IOC.
 sn8 on hardware (owner, 2026-11-09): the dongle was claimed and streamed (frames ~1000/s, errors 0, missed 0, 0 dB,
@@ -106,17 +106,17 @@ USB 2.0 hub (FE1.1s, single TT) streaming, no errors, silent: parked (suspect th
 is in flash): sn8 to sn9 left only MinimalBoot (Teensy Loader recovered it). Unplug and replug passes: step 3 done.
 0.9-sn10: the patch masks `IRQ_USBHS` in `Flash/FXUtil.cpp` before `flash_move` (the running image does the copy, so it
 protects updates made from sn10 on). On hardware (owner): sn10 updated to itself with the tone on: works.
-0.9-sn11r (phase 2 step 4, protocol 7): audio mode `64 53 03 03 ms` puts reSID's samples in `SnoopSidRing` (isoaudio ring,
+0.9-sn11r (phase 2 step 4, protocol 7): audio mode `64 53 03 03 ms` puts reSID's samples in `WriteSnoopSidRing` (isoaudio ring,
 8192 samples in RAM2, target `ms` (10), trim above target + max(target, 20 ms), hold the last sample on underrun); the
 USB interrupt takes 48 a frame. Plays only while a capture runs (`trsid.py --dongle`). Host-tested (packets equal reSID's
 output); the r image built locally with Teensyduino 1.61 (RAM1 free 69116, isrPHI2 saves unchanged). **On hardware
 (owner, 2026-11-10, Ms. Pac-Man, 159 s): sounds great**, no late phi2, no crash, reSID 28%, USB errors/missed 0;
 `underruns 3, trimmed 138 ms` cumulative since mode 3 (several runs; ~50 ms loop stalls, not audible). Step 4 done.
 0.9-sn12r (protocol 8): the ring's counts per capture (the drain after a stop is not an underrun:
-`isoaudio_ring_packet` returns 1 on underrun, the glue counts it while `SnoopState.running`), folded into STATUS
-`audio_low/under/trim` each loop pass (`SnoopSidFold`); `trsid.py --isr` prints them each second. On hardware (owner):
+`isoaudio_ring_packet` returns 1 on underrun, the glue counts it while `WriteSnoopState.running`), folded into STATUS
+`audio_low/under/trim` each loop pass (`WriteSnoopSidFold`); `trsid.py --isr` prints them each second. On hardware (owner):
 the stalls come with the .crt starting or during play, not the status queries; accepted as they are.
-0.9.0.1-sn14r: the dongle plays on its own (`SnoopAutoService`, `SnoopLocal`): while a USB audio device is attached and no
+0.9.0.1-sn14r: the dongle plays on its own (`WriteSnoopAutoService`, `WriteSnoopLocal`): while a USB audio device is attached and no
 host capture runs, a channel-less capture of `$D400-$D41C` feeds reSID to it; a host's start takes over, unplugging stops it,
 audio mode 0/1 switches it off until mode 3 (owner's request: no computer needed). **On hardware (owner, 2026-11-30): works.**
 0.9.0.1-sn15r (protocol 9): through the owner's FE1.1s hub, a 192-byte packet (two start-splits) starting in microframe 0

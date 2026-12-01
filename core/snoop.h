@@ -89,7 +89,7 @@ typedef struct {
 
 /* Compiler barrier.  The ISR and the main loop share one core, so no CPU fence is needed, but the
  * compiler may move the plain ring accesses across the volatile head/tail ones (GCC 13 did put the
- * entry's stores after the head store in SnoopTap). */
+ * entry's stores after the head store in WriteSnoopTap). */
 #if defined(__GNUC__) || defined(__clang__)
 #define SNOOP_BARRIER() __asm__ __volatile__("" ::: "memory")
 #else

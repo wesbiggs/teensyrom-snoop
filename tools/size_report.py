@@ -33,7 +33,7 @@ def component(name):
     n = name
     if n.startswith("reSID::") or "reSID" in n:
         return "reSID"
-    if re.search(r"USBAudioOut|isoaudio|usbhost_iso|iso_out|SnoopAudio|SnoopTone|SnoopDongle|SnoopSid|siTD|sitd", n):
+    if re.search(r"USBAudioOut|isoaudio|usbhost_iso|iso_out|WriteSnoopAudio|WriteSnoopTone|WriteSnoopDongle|WriteSnoopSid|siTD|sitd", n):
         return "audio"
     if re.search(r"snoop|Snoop", n):
         return "tap"

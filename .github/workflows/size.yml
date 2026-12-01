@@ -1,7 +1,7 @@
 name: size
 
 # The memory cost of the snoop patch: TeensyROM+ builds (Teensyduino 1.61, upstream's build script) of the pinned
-# upstream commit without the patch, with the write tap only (SnoopNoAudio), with the USB audio path (the
+# upstream commit without the patch, with the write tap only (WriteSnoopNoAudio), with the USB audio path (the
 # release patch), and with reSID as well (an -snNr image).  tools/size_report.py compares them in the job summary.
 on:
   push:
@@ -40,8 +40,8 @@ jobs:
               git -C tr apply ../snoop/firmware/teensyrom-snoop.patch
               case "${{ matrix.variant }}" in
                 2-tap)
-                  sed -i 's|^\(\s*#define FeatWriteSnoop\b.*\)$|\1\n   #define SnoopNoAudio //size build: the tap only|' tr/Source/Teensy/TeensyROM.h
-                  grep -n "SnoopNoAudio" tr/Source/Teensy/TeensyROM.h;;
+                  sed -i 's|^\(\s*#define FeatWriteSnoop\b.*\)$|\1\n   #define WriteSnoopNoAudio //size build: the tap only|' tr/Source/Teensy/TeensyROM.h
+                  grep -n "WriteSnoopNoAudio" tr/Source/Teensy/TeensyROM.h;;
                 4-*)
                   python3 snoop/tools/fetch_resid.py --tree tr;;
               esac;;
@@ -75,7 +75,7 @@ jobs:
           ELF="$RUN/main/Teensy.ino.elf"
           "$BIN/arm-none-eabi-nm" -S -C "$ELF" > "$O/main.syms"
           "$BIN/arm-none-eabi-objdump" -d --no-show-raw-insn "$ELF" | awk '/<_Z7isrPHI2v>:/{p=1} p{print; if (/^$/) exit}' > "$O/isr.s"
-          "$BIN/arm-none-eabi-objdump" -d --no-show-raw-insn "$ELF" | awk '/<_Z8SnoopTapt>:/{p=1} p{print; if (/^$/) exit}' >> "$O/isr.s" || true
+          "$BIN/arm-none-eabi-objdump" -d --no-show-raw-insn "$ELF" | awk '/<_Z13WriteSnoopTapt>:/{p=1} p{print; if (/^$/) exit}' >> "$O/isr.s" || true
           if [ -d tr/Source/Teensy/src/reSID ]; then
             # reSID::SID lives on the heap (RAM2) from the first capture: its size, for the ARM ABI
             printf '#include "sid.h"\nchar resid_sid_bytes[sizeof(reSID::SID)];\n' > sz.cpp
