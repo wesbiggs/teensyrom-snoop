@@ -124,7 +124,7 @@ class SidEmulator(unittest.TestCase):
             self.skipTest("make resid test-sid")
         dec, fr, data = frames("fw_sid_dongle.bin")
         h = [f for f in fr if isinstance(f, sp.Hello)]
-        self.assertEqual(h[0].version, 8)
+        self.assertEqual(h[0].version, sp.PROTO_VERSION)
         sts = [f for f in fr if isinstance(f, sp.Status)]
         self.assertGreaterEqual(len(sts), 2)                               # the status command's, then the stop's
         self.assertEqual((sts[0].audio_low, sts[0].audio_under), (0, 1))    # the short packet, during the capture
