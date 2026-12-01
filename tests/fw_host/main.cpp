@@ -193,12 +193,16 @@ static void Cycle(uint16_t Address, bool R_Wn, uint8_t Data)
    if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 }
 
-// what DMATransferISR does with the patch, for one byte the TeensyROM writes (DMAByte set StartCycCnt)
+// what DMATransferISR does with the patch, for one byte the TeensyROM writes: DMAByte's StartCycCnt of that
+// cycle is the stamp (the call itself comes a cycle later, after phi2 falls)
 static void DmaWrite(uint16_t Address, uint8_t Data)
 {
    ARM_DWT_CYCCNT += 609;
    StartCycCnt = ARM_DWT_CYCCNT;
-   WriteSnoopDmaTap(Address, Data);
+   const uint32_t at = StartCycCnt;
+   ARM_DWT_CYCCNT += 609;
+   StartCycCnt = ARM_DWT_CYCCNT;
+   WriteSnoopDmaTap(Address, Data, at);
 }
 
 // ProcessCommand: lead byte 0x64 then the token's second byte
@@ -343,7 +347,7 @@ int main()
       const uint32_t h0 = WriteSnoopHot.head;
       const uint8_t setup[] = {0x0F, 0xFF, 0x49};
       uint32_t stamps[3];
-      for (int k = 0; k < 3; k++) { DmaWrite(0xD405 + k, setup[k]); stamps[k] = StartCycCnt; }
+      for (int k = 0; k < 3; k++) { DmaWrite(0xD405 + k, setup[k]); stamps[k] = StartCycCnt - 609; }
       DmaWrite(0xC000, 0x99);                       // not watched
       DmaWrite(0xD417, 0x03);
       CHECK(((WriteSnoopHot.head - h0) & (SNOOP_RING - 1)) == 4);

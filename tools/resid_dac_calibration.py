@@ -21,7 +21,7 @@ The firmware runs a 6581. The table is wrong for a real SID: use it only where r
 It also needs reSID to receive c64cast's setup, which c64cast writes by TeensyROM DMA. Up to 0.9.0.1-sn16 the
 capture does not see DMA writes (upstream's isrPHI2 returns in its DMA branch before the tap), so reSID gets
 only the `$D418` writes and the table plays a mismatched ladder, worse than c64cast's default (heard on hardware,
-2026-12-01). Use it with sn17 or later, which captures them.
+2026-12-01). Use it with sn18 or later, which captures them (sn17 tried, and corrupted DMA writes).
 """
 from __future__ import annotations
 

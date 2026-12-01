@@ -17,7 +17,7 @@ index dba1d74..a23b641 100644
    flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
  
 diff --git a/Source/Teensy/MinimalBoot/Common/DMAControl.c b/Source/Teensy/MinimalBoot/Common/DMAControl.c
-index f7f8fc9..8544d2d 100644
+index f7f8fc9..df6ed48 100644
 --- a/Source/Teensy/MinimalBoot/Common/DMAControl.c
 +++ b/Source/Teensy/MinimalBoot/Common/DMAControl.c
 @@ -662,6 +662,10 @@ bool DMAByte(uint8_t *Data)
@@ -25,23 +25,51 @@ index f7f8fc9..8544d2d 100644
  }
  
 +#ifdef FeatWriteSnoop
-+void WriteSnoopDmaTap(uint16_t Address, uint8_t Data); //teensyrom-snoop: WriteSnoop.h, included after this file
++void WriteSnoopDmaTap(uint16_t Address, uint8_t Data, uint32_t Stamp); //teensyrom-snoop: WriteSnoop.h, included after this file
 +#endif
 +
  void DMATransferISR()
  {
     // called from Phi2 isr when (DMA_State == DMA_S_TransferExecuting)
-@@ -683,6 +687,10 @@ void DMATransferISR()
+@@ -676,16 +680,38 @@ void DMATransferISR()
+    while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+    while(!GP6_Phi2(ReadGPIO6)); //Find phi2 rising
+    
++#ifdef FeatWriteSnoop
++   //teensyrom-snoop: the byte DMAByte wrote last cycle and its stamp, passed on after phi2 falls
++   const bool SnoopWr = !DMA_RnW;
++   bool SnoopPend = false;
++   uint32_t SnoopAt = 0;
++#endif
+    while (DMA_Count != DMA_Length)
+    {
+       while(GP6_Phi2(ReadGPIO6)); //Find phi2 falling
+       //phi2 has gone low..........................................................................     
        StartCycCnt = ARM_DWT_CYCCNT;
        
++#ifdef FeatWriteSnoop
++      //teensyrom-snoop: here, inside DMAByte's nS_DMABAWait; not after DMAByte, where phi2 falls ~100 nS later
++      if (SnoopPend)
++      {
++         SnoopPend = false;
++         WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);
++      }
++#endif
        if (!DMAByte(&DMA_Buffer[DMA_Count])) return;
 +#ifdef FeatWriteSnoop
-+      //teensyrom-snoop: capture our own writes too (isrPHI2's tap never sees them); waits for phi2 falling next
-+      if (!DMA_RnW) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count, DMA_Buffer[DMA_Count]);
++      SnoopAt = StartCycCnt; //teensyrom-snoop: two register moves, nothing else before phi2 falls
++      SnoopPend = SnoopWr;
 +#endif
  
        DMA_Count++;
     }
++#ifdef FeatWriteSnoop
++   //teensyrom-snoop: the last byte; half a cycle is left before the next phi2 interrupt
++   if (SnoopPend) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);
++#endif
+    DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;
+ }
+ 
 diff --git a/Source/Teensy/MinimalBoot/Common/ISRs.c b/Source/Teensy/MinimalBoot/Common/ISRs.c
 index 31229b9..354b951 100644
 --- a/Source/Teensy/MinimalBoot/Common/ISRs.c
@@ -1259,10 +1287,10 @@ index 6017d18..ac26c0a 100644
    // #define DbgMsgs_IO    //All other Serial out messages (Printf_dbg)
 diff --git a/Source/Teensy/WriteSnoop.h b/Source/Teensy/WriteSnoop.h
 new file mode 100644
-index 0000000..95e7375
+index 0000000..d05a982
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,38 @@
 +// teensyrom-snoop: the phi2-ISR half.  Included by Teensy.ino just before MinimalBoot/Common/ISRs.c
 +// (main image only: FeatWriteSnoop is defined in TeensyROM.h).
 +//
@@ -1290,12 +1318,14 @@ index 0000000..95e7375
 +
 +// The TeensyROM's own DMA writes (WriteC64Mem, WriteC64Spans: c64cast sets the SID up this way) never reach
 +// the test above: isrPHI2 hands a running transfer to DMATransferISR and returns.  DMATransferISR (DMAControl.c,
-+// included above this file, so it declares this) calls it after each byte it wrote, in the same interrupt,
-+// with the byte it drove; DMAByte set StartCycCnt on that cycle.  Not part of isrPHI2's per-cycle path.
-+FASTRUN __attribute__((noinline)) void WriteSnoopDmaTap(uint16_t Address, uint8_t Data)
++// included above this file, so it declares this) calls it in the same interrupt for each byte it wrote, with the
++// byte it drove and DMAByte's StartCycCnt from that cycle (`Stamp`).  It calls it one cycle late, just after phi2
++// falls, in the nS_DMABAWait (200 ns) DMAByte waits anyway: after DMAByte returns only ~100 ns are left before
++// phi2 falls, and sn17 called it there, made the next byte's falling-edge latch late and corrupted DMA writes.
++FASTRUN __attribute__((noinline)) void WriteSnoopDmaTap(uint16_t Address, uint8_t Data, uint32_t Stamp)
 +{
 +   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
-+   snoop_isr_store(&WriteSnoopHot, Address, Data, StartCycCnt);
++   snoop_isr_store(&WriteSnoopHot, Address, Data, Stamp);
 +}
 +
 +#endif

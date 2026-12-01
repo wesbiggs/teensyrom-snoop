@@ -129,6 +129,13 @@ The driver now starts at microframe 1. **On hardware (owner, 2026-11-30): works 
 `isrPHI2` hands a running transfer to `DMATransferISR` and returns before the tap, so c64cast's Mahoney SID setup
 (written by DMA) never reached reSID and `tools/resid_dac_calibration.py`'s table played worse than c64cast's
 default (owner, 2026-12-01). The patch now has `DMATransferISR` call `WriteSnoopDmaTap` after each byte it wrote
-(the stamp is `DMAByte`'s `StartCycCnt`). Protocol unchanged. Not yet on hardware. Not covered: the REU's own DMA.
+(the stamp is `DMAByte`'s `StartCycCnt`). Protocol unchanged. Not covered: the REU's own DMA.
+**sn17r on hardware (owner): crashed/corrupted the C64 side.** The call came right after `DMAByte`, which returns
+only ~100 ns before phi2 falls (NTSC: re-latch at 430 ns + data hold 424 ns); running past the edge made the next
+byte's falling-edge latch, and so its R/W, address and data drive, late. It also ran on every DMA write, captured
+or not. 0.9.0.1-sn18r: the byte is passed one cycle late, after phi2 falls and before `DMAByte`, inside its
+`nS_DMABAWait` (200 ns); after `DMAByte` only `SnoopAt = StartCycCnt` (a DTCM load) and a register move remain
+(11 instructions to the falling-edge poll, upstream 9); the last byte goes after the loop. **In `DMATransferISR`,
+never add work between `DMAByte` returning and the next falling-edge poll.** Not yet on hardware.
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.

@@ -12,7 +12,8 @@ small edits that each assert on upstream's text:
   ISRs.c           the tap, after the Kernal Replace snoop and before the PLA decode wait; and the
                    late-interrupt count at the end of the "late" branch (teensyrom-vdrive edits its top)
   DMAControl.c     DMATransferISR hands each byte it wrote to WriteSnoopDmaTap (from sn17): the TeensyROM's
-                   own DMA writes (c64cast's SID setup) never reach isrPHI2's tap
+                   own DMA writes (c64cast's SID setup) never reach isrPHI2's tap.  From sn18 one cycle late,
+                   after phi2 falls (sn17's call right after DMAByte overran phi2 falling and corrupted DMA)
   SerUSBIO.ino     token 0x6453 in ProcessCommand's always-available switch
   Flash/FXUtil.cpp the menu's firmware update masks IRQ_USBHS too before flash_move (from sn10): with an
                    audio dongle in, that interrupt runs flash code every 1 ms and faulted the copy
@@ -181,21 +182,47 @@ def main():
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
              "void DMATransferISR()\n{\n",
              "#ifdef FeatWriteSnoop\n"
-             "void WriteSnoopDmaTap(uint16_t Address, uint8_t Data); //teensyrom-snoop: WriteSnoop.h, included after this file\n"
+             "void WriteSnoopDmaTap(uint16_t Address, uint8_t Data, uint32_t Stamp); //teensyrom-snoop: WriteSnoop.h, included after this file\n"
              "#endif\n"
              "\n"
              "void DMATransferISR()\n{\n")
+        # teensyrom-snoop captures the bytes this writes (isrPHI2's tap never sees them), one cycle late: the call
+        # goes in the nS_DMABAWait slack after phi2 falls.  Right after DMAByte (sn17) it overran phi2 falling.
+        edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
+             "   while (DMA_Count != DMA_Length)\n",
+             "#ifdef FeatWriteSnoop\n"
+             "   //teensyrom-snoop: the byte DMAByte wrote last cycle and its stamp, passed on after phi2 falls\n"
+             "   const bool SnoopWr = !DMA_RnW;\n"
+             "   bool SnoopPend = false;\n"
+             "   uint32_t SnoopAt = 0;\n"
+             "#endif\n"
+             "   while (DMA_Count != DMA_Length)\n")
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
              "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
              "\n"
              "      DMA_Count++;\n",
+             "#ifdef FeatWriteSnoop\n"
+             "      //teensyrom-snoop: here, inside DMAByte's nS_DMABAWait; not after DMAByte, where phi2 falls ~100 nS later\n"
+             "      if (SnoopPend)\n"
+             "      {\n"
+             "         SnoopPend = false;\n"
+             "         WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);\n"
+             "      }\n"
+             "#endif\n"
              "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
              "#ifdef FeatWriteSnoop\n"
-             "      //teensyrom-snoop: capture our own writes too (isrPHI2's tap never sees them); waits for phi2 falling next\n"
-             "      if (!DMA_RnW) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count, DMA_Buffer[DMA_Count]);\n"
+             "      SnoopAt = StartCycCnt; //teensyrom-snoop: two register moves, nothing else before phi2 falls\n"
+             "      SnoopPend = SnoopWr;\n"
              "#endif\n"
              "\n"
              "      DMA_Count++;\n")
+        edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
+             "   DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;\n",
+             "#ifdef FeatWriteSnoop\n"
+             "   //teensyrom-snoop: the last byte; half a cycle is left before the next phi2 interrupt\n"
+             "   if (SnoopPend) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);\n"
+             "#endif\n"
+             "   DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;\n")
 
         edit(tree, f"{T}/SerUSBIO.ino",
              "   #endif\n"

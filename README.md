@@ -55,7 +55,7 @@ No TeensyROM to hand? `make demo` renders a few of the TeensyROM's bundled tunes
     `profile-resid6581` (`c64cast --dac-calibration-profile resid6581`); `--key tr-tcp-<host>-<port>` names
     the file c64cast's `dac_curve = "auto"` picks for a TeensyROM on TCP. It needs firmware whose capture sees
     the TeensyROM's DMA writes (c64cast writes its SID setup that way); up to sn16 it does not, and the table
-    sounds worse than c64cast's default. sn17 captures them.
+    sounds worse than c64cast's default. sn18 captures them (sn17 tried, and corrupted DMA writes).
 
 Cost on the bus: every write cycle loads one byte from the page map, and with nothing watched that is
 all it costs. A watched write waits until the data bus is valid (`nS_DataSetup`, 220 ns), as every IO1/IO2 write
