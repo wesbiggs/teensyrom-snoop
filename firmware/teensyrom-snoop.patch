@@ -17,7 +17,7 @@ index dba1d74..a23b641 100644
    flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
  
 diff --git a/Source/Teensy/MinimalBoot/Common/DMAControl.c b/Source/Teensy/MinimalBoot/Common/DMAControl.c
-index f7f8fc9..eb3cca8 100644
+index f7f8fc9..f001854 100644
 --- a/Source/Teensy/MinimalBoot/Common/DMAControl.c
 +++ b/Source/Teensy/MinimalBoot/Common/DMAControl.c
 @@ -237,6 +237,10 @@ FLASHMEM void SetUpDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, u
@@ -41,16 +41,17 @@ index f7f8fc9..eb3cca8 100644
     return true;
  }
  
-@@ -592,6 +599,9 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
-             StartSliceOnStore(GapuS);
-             if (!WaitForDMAState(DMA_S_DisableReady, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Slice)))
-                return false;
-+#ifdef FeatWriteSnoop
-+            WriteSnoopDmaWrote(Spans[Num].Addr + Done, Payload + *Landed, Slice, false); //teensyrom-snoop: the capture sees it
-+#endif
-             Done += Slice;
+@@ -596,6 +603,10 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
              *Landed += Slice;
           }
+       }
++#ifdef FeatWriteSnoop
++      for (uint32_t Num = 0, At = 0; Num < Count; At += Spans[Num++].Len) //teensyrom-snoop: the capture sees them
++         WriteSnoopDmaWrote(Spans[Num].Addr, Payload + At, Spans[Num].Len, false);
++#endif
+       return true;
+    }
+ #endif
 diff --git a/Source/Teensy/MinimalBoot/Common/ISRs.c b/Source/Teensy/MinimalBoot/Common/ISRs.c
 index 31229b9..354b951 100644
 --- a/Source/Teensy/MinimalBoot/Common/ISRs.c

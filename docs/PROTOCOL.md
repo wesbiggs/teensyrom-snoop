@@ -127,7 +127,8 @@ Once a second, on the status command, and before BYE.
 * `dropped`: writes lost because the ISR ring (511 entries) was full, this run. From 0.9.0.1-sn19 also the TeensyROM's
   own DMA writes that did not fit the main loop's queue (256 between two polls). Those writes (WriteC64Mem, WriteC64Spans:
   c64cast's SID setup) are in the stream from sn19, stamped when the transfer completed (microseconds after the bytes
-  landed; the C64's CPU is halted meanwhile), in order with the C64's own writes.
+  landed; the C64's CPU is halted meanwhile), in order with the C64's own writes. From sn20 a WriteC64Spans with
+  locked slices is reported once, after its last slice: its writes carry that stamp, though the C64 ran between slices.
 * `out_dropped`: frames lost because the output buffer (8 KB) was full, this run.
 * `ring_hiwater`: most writes waiting in the ring at once since the last STATUS.
 * `writes`: writes captured this run.

@@ -11,10 +11,10 @@ small edits that each assert on upstream's text:
   Teensy.ino       #include "WriteSnoop.h" before ISRs.c, WriteSnoopService() at the top of loop()
   ISRs.c           the tap, after the Kernal Replace snoop and before the PLA decode wait; and the
                    late-interrupt count at the end of the "late" branch (teensyrom-vdrive edits its top)
-  DMAControl.c     FinishDMA and WriteC64Spans' locked slices report each completed write transfer to
-                   WriteSnoopDmaWrote, in the main loop (from sn19): the TeensyROM's own DMA writes (c64cast's
-                   SID setup) never reach isrPHI2's tap.  Nothing goes in DMATransferISR (sn17/18 did; it
-                   corrupted DMA on hardware)
+  DMAControl.c     FinishDMA, and WriteC64Spans after its last locked slice (sn19 reported each one), report
+                   completed write transfers to WriteSnoopDmaWrote, in the main loop (from sn19): the TeensyROM's own
+                   DMA writes (c64cast's SID setup) never reach isrPHI2's tap.  Nothing goes in DMATransferISR
+                   (sn17/18 did; it corrupted DMA on hardware)
   SerUSBIO.ino     token 0x6453 in ProcessCommand's always-available switch
   Flash/FXUtil.cpp the menu's firmware update masks IRQ_USBHS too before flash_move (from sn10): with an
                    audio dongle in, that interrupt runs flash code every 1 ms and faulted the copy
@@ -197,13 +197,25 @@ def main():
              "   if (!DMA_RnW) WriteSnoopDmaWrote(DMA_StartAddr, DMA_Buffer, DMA_Length, DMA_FixC64Addr); //teensyrom-snoop: the capture sees it\n"
              "#endif\n"
              "   return true;\n")
+        # Locked slices: once, after the last one.  Between slices the main loop must re-arm before the next NMI
+        # sample store (~125 us at 8 kHz); a report there (sn19) can make it
+        # miss stores, and c64cast's audio slowed and garbled (owner, 2026-12-01).
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
-             "            if (!WaitForDMAState(DMA_S_DisableReady, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Slice)))\n"
-             "               return false;\n",
-             "            if (!WaitForDMAState(DMA_S_DisableReady, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Slice)))\n"
-             "               return false;\n"
+             "            *Landed += Slice;\n"
+             "         }\n"
+             "      }\n"
+             "      return true;\n"
+             "   }\n"
+             "#endif\n",
+             "            *Landed += Slice;\n"
+             "         }\n"
+             "      }\n"
              "#ifdef FeatWriteSnoop\n"
-             "            WriteSnoopDmaWrote(Spans[Num].Addr + Done, Payload + *Landed, Slice, false); //teensyrom-snoop: the capture sees it\n"
+             "      for (uint32_t Num = 0, At = 0; Num < Count; At += Spans[Num++].Len) //teensyrom-snoop: the capture sees them\n"
+             "         WriteSnoopDmaWrote(Spans[Num].Addr, Payload + At, Spans[Num].Len, false);\n"
+             "#endif\n"
+             "      return true;\n"
+             "   }\n"
              "#endif\n")
 
         edit(tree, f"{T}/SerUSBIO.ino",

@@ -143,6 +143,10 @@ so the calls themselves broke DMA, though each matched nothing and fit in the 20
 `WriteC64Spans`' locked slices) to `WriteSnoopDmaWrote` (flash); `snoop_side_write` queues the watched bytes (256)
 and `snoop_poll` merges them by stamp. `isrPHI2`, `DMAByte`, `DMATransferISR` and `WriteSnoopTap` are
 instruction-for-instruction sn16's (GCC reorders RAM1 functions on any change; sn18d shows that is harmless).
-Not yet on hardware.
+**sn19r on hardware (owner): no crash, but c64cast's bitmap+DAC video audio went "robot" (modem-like) for stretches,
+while c64cast's tempo follow retuned (s 1.0 -> 0.984: its NMI sample drain slowed).** Suspected: the report after each
+locked slice of `WriteC64Spans` (flash code) delayed the main loop's re-arm past the next NMI sample store (~125 us at
+8 kHz), so slices started unlocked and halted the NMI. 0.9.0.1-sn20r reports a locked `WriteC64Spans` once, after its
+last slice (one stamp for all of it). **Keep thread-mode work out of the locked slice loop too.** Not yet on hardware.
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.
