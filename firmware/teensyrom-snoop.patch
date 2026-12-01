@@ -16,6 +16,32 @@ index dba1d74..a23b641 100644
  
    flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
  
+diff --git a/Source/Teensy/MinimalBoot/Common/DMAControl.c b/Source/Teensy/MinimalBoot/Common/DMAControl.c
+index f7f8fc9..8544d2d 100644
+--- a/Source/Teensy/MinimalBoot/Common/DMAControl.c
++++ b/Source/Teensy/MinimalBoot/Common/DMAControl.c
+@@ -662,6 +662,10 @@ bool DMAByte(uint8_t *Data)
+    return true;
+ }
+ 
++#ifdef FeatWriteSnoop
++void WriteSnoopDmaTap(uint16_t Address, uint8_t Data); //teensyrom-snoop: WriteSnoop.h, included after this file
++#endif
++
+ void DMATransferISR()
+ {
+    // called from Phi2 isr when (DMA_State == DMA_S_TransferExecuting)
+@@ -683,6 +687,10 @@ void DMATransferISR()
+       StartCycCnt = ARM_DWT_CYCCNT;
+       
+       if (!DMAByte(&DMA_Buffer[DMA_Count])) return;
++#ifdef FeatWriteSnoop
++      //teensyrom-snoop: capture our own writes too (isrPHI2's tap never sees them); waits for phi2 falling next
++      if (!DMA_RnW) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count, DMA_Buffer[DMA_Count]);
++#endif
+ 
+       DMA_Count++;
+    }
 diff --git a/Source/Teensy/MinimalBoot/Common/ISRs.c b/Source/Teensy/MinimalBoot/Common/ISRs.c
 index 31229b9..354b951 100644
 --- a/Source/Teensy/MinimalBoot/Common/ISRs.c
@@ -1233,10 +1259,10 @@ index 6017d18..ac26c0a 100644
    // #define DbgMsgs_IO    //All other Serial out messages (Printf_dbg)
 diff --git a/Source/Teensy/WriteSnoop.h b/Source/Teensy/WriteSnoop.h
 new file mode 100644
-index 0000000..ad7b935
+index 0000000..95e7375
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,36 @@
 +// teensyrom-snoop: the phi2-ISR half.  Included by Teensy.ino just before MinimalBoot/Common/ISRs.c
 +// (main image only: FeatWriteSnoop is defined in TeensyROM.h).
 +//
@@ -1260,6 +1286,16 @@ index 0000000..ad7b935
 +{
 +   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
 +   snoop_isr_store(&WriteSnoopHot, Address, DataPortWaitRead(), StartCycCnt);
++}
++
++// The TeensyROM's own DMA writes (WriteC64Mem, WriteC64Spans: c64cast sets the SID up this way) never reach
++// the test above: isrPHI2 hands a running transfer to DMATransferISR and returns.  DMATransferISR (DMAControl.c,
++// included above this file, so it declares this) calls it after each byte it wrote, in the same interrupt,
++// with the byte it drove; DMAByte set StartCycCnt on that cycle.  Not part of isrPHI2's per-cycle path.
++FASTRUN __attribute__((noinline)) void WriteSnoopDmaTap(uint16_t Address, uint8_t Data)
++{
++   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
++   snoop_isr_store(&WriteSnoopHot, Address, Data, StartCycCnt);
 +}
 +
 +#endif

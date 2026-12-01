@@ -55,7 +55,7 @@ No TeensyROM to hand? `make demo` renders a few of the TeensyROM's bundled tunes
     `profile-resid6581` (`c64cast --dac-calibration-profile resid6581`); `--key tr-tcp-<host>-<port>` names
     the file c64cast's `dac_curve = "auto"` picks for a TeensyROM on TCP. It needs firmware whose capture sees
     the TeensyROM's DMA writes (c64cast writes its SID setup that way); up to sn16 it does not, and the table
-    sounds worse than c64cast's default.
+    sounds worse than c64cast's default. sn17 captures them.
 
 Cost on the bus: every write cycle loads one byte from the page map, and with nothing watched that is
 all it costs. A watched write waits until the data bus is valid (`nS_DataSetup`, 220 ns), as every IO1/IO2 write
@@ -178,7 +178,7 @@ of it.
 * `tests/test_core.py`: the core through ctypes. Covers filtering, block grouping, cycle-exact times with
   stamp jitter and 32-bit wrap, ring and output overflow, and a 20000-write fuzz with text mixed into the stream.
 * `tests/fw_host` + `tests/test_fw.py`: the firmware glue against host stubs. Covers serial and TCP runs,
-  replacing a running capture, TCP disconnect, DTR drop, refusals and NTSC.
+  replacing a running capture, TCP disconnect, DTR drop, refusals, NTSC and the TeensyROM's own DMA writes.
 * `make test-sid` (in `make test` once `make resid` has fetched reSID into `build/resid`): the glue with the SID
   emulator, its samples compared with reSID driven directly with the same writes and split points.
 * `tests/test_usbaudio.py` (`make test-audio`): the USB audio driver's portable half. The owner's dongle's descriptors and

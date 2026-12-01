@@ -4,13 +4,15 @@
   tools/make_tr_patch.py /path/to/TeensyROM [--out firmware/teensyrom-snoop.patch]
 
 Works on `git archive HEAD` of that checkout (its own uncommitted edits are ignored), copies
-core/ to Source/Teensy/snoop/ and firmware/WriteSnoop.{h,ino} to Source/Teensy/, and makes six
+core/ to Source/Teensy/snoop/ and firmware/WriteSnoop.{h,ino} to Source/Teensy/, and makes these
 small edits that each assert on upstream's text:
 
   TeensyROM.h      #define FeatWriteSnoop (main image only; MinimalBoot never sees it)
   Teensy.ino       #include "WriteSnoop.h" before ISRs.c, WriteSnoopService() at the top of loop()
   ISRs.c           the tap, after the Kernal Replace snoop and before the PLA decode wait; and the
                    late-interrupt count at the end of the "late" branch (teensyrom-vdrive edits its top)
+  DMAControl.c     DMATransferISR hands each byte it wrote to WriteSnoopDmaTap (from sn17): the TeensyROM's
+                   own DMA writes (c64cast's SID setup) never reach isrPHI2's tap
   SerUSBIO.ino     token 0x6453 in ProcessCommand's always-available switch
   Flash/FXUtil.cpp the menu's firmware update masks IRQ_USBHS too before flash_move (from sn10): with an
                    audio dongle in, that interrupt runs flash code every 1 ms and faulted the copy
@@ -175,6 +177,25 @@ def main():
              "         snoop_isr_late(&WriteSnoopHot, CycSinceLast); //teensyrom-snoop: count late interrupts (only on this late path)\n"
              "      #endif\n"
              "   }\n")
+
+        edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
+             "void DMATransferISR()\n{\n",
+             "#ifdef FeatWriteSnoop\n"
+             "void WriteSnoopDmaTap(uint16_t Address, uint8_t Data); //teensyrom-snoop: WriteSnoop.h, included after this file\n"
+             "#endif\n"
+             "\n"
+             "void DMATransferISR()\n{\n")
+        edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
+             "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
+             "\n"
+             "      DMA_Count++;\n",
+             "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
+             "#ifdef FeatWriteSnoop\n"
+             "      //teensyrom-snoop: capture our own writes too (isrPHI2's tap never sees them); waits for phi2 falling next\n"
+             "      if (!DMA_RnW) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count, DMA_Buffer[DMA_Count]);\n"
+             "#endif\n"
+             "\n"
+             "      DMA_Count++;\n")
 
         edit(tree, f"{T}/SerUSBIO.ino",
              "   #endif\n"

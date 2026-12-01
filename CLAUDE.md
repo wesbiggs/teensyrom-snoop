@@ -7,7 +7,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 ## Rules
 * `core/` is C99 and must stay C++-clean (the firmware compiles it as C++). Every function is `SNOOP_COLD`
   (FLASHMEM on the Teensy: code defaults to RAM1 there, which is scarce). Only `snoop_isr_match` /
-  `snoop_isr_store` (inline) and `WriteSnoopTap` run in the ISR; `snoop_hot_t` must stay in DTCM.
+  `snoop_isr_store` (inline), `WriteSnoopTap` and `WriteSnoopDmaTap` (called by upstream's `DMATransferISR`) run in the ISR; `snoop_hot_t` must stay in DTCM.
   Keep `SNOOP_BARRIER()` around the ring's head/tail updates (GCC moved the entry stores past head without it).
 * Keep the ISR hook a single byte-load test. After any change near it, check the `isrPHI2` prologue:
   `tools/armcheck/build.sh` prints the saved registers (stock: `{r3-r9, sl, fp, lr}`), CI prints the
@@ -125,5 +125,10 @@ audio mode 0/1 switches it off until mode 3 (owner's request: no computer needed
 0.9.0.1-sn15r (protocol 9): through the owner's FE1.1s hub, a 192-byte packet (two start-splits) starting in microframe 0
 is lost; microframes 1-4 play (owner, with the new test command `64 53 03 04 uframe frames`, `trsnoop.py --usb-timing`).
 The driver now starts at microframe 1. **On hardware (owner, 2026-11-30): works through the hub and directly.**
+0.9.0.1-sn17r: the capture includes the TeensyROM's own DMA writes (`WriteC64Mem`/`WriteC64Spans`): upstream's
+`isrPHI2` hands a running transfer to `DMATransferISR` and returns before the tap, so c64cast's Mahoney SID setup
+(written by DMA) never reached reSID and `tools/resid_dac_calibration.py`'s table played worse than c64cast's
+default (owner, 2026-12-01). The patch now has `DMATransferISR` call `WriteSnoopDmaTap` after each byte it wrote
+(the stamp is `DMAByte`'s `StartCycCnt`). Protocol unchanged. Not yet on hardware. Not covered: the REU's own DMA.
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.

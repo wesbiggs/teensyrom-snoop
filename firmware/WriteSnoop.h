@@ -23,4 +23,14 @@ FASTRUN __attribute__((noinline)) void WriteSnoopTap(uint16_t Address)
    snoop_isr_store(&WriteSnoopHot, Address, DataPortWaitRead(), StartCycCnt);
 }
 
+// The TeensyROM's own DMA writes (WriteC64Mem, WriteC64Spans: c64cast sets the SID up this way) never reach
+// the test above: isrPHI2 hands a running transfer to DMATransferISR and returns.  DMATransferISR (DMAControl.c,
+// included above this file, so it declares this) calls it after each byte it wrote, in the same interrupt,
+// with the byte it drove; DMAByte set StartCycCnt on that cycle.  Not part of isrPHI2's per-cycle path.
+FASTRUN __attribute__((noinline)) void WriteSnoopDmaTap(uint16_t Address, uint8_t Data)
+{
+   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
+   snoop_isr_store(&WriteSnoopHot, Address, Data, StartCycCnt);
+}
+
 #endif

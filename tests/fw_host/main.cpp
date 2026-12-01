@@ -193,6 +193,14 @@ static void Cycle(uint16_t Address, bool R_Wn, uint8_t Data)
    if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 }
 
+// what DMATransferISR does with the patch, for one byte the TeensyROM writes (DMAByte set StartCycCnt)
+static void DmaWrite(uint16_t Address, uint8_t Data)
+{
+   ARM_DWT_CYCCNT += 609;
+   StartCycCnt = ARM_DWT_CYCCNT;
+   WriteSnoopDmaTap(Address, Data);
+}
+
 // ProcessCommand: lead byte 0x64 then the token's second byte
 static void Command(Stream *ch, const std::vector<uint8_t> &bytes)
 {
@@ -327,6 +335,31 @@ int main()
    CHECK(WriteSnoopState.running);
    Command(&Serial, {0x64, 0x53, 0});
    CHECK(!WriteSnoopState.running);
+   // 6b. the TeensyROM's own DMA writes (c64cast's Mahoney setup): watched ones captured with the cycle they
+   //     were driven on, others ignored; nothing captured with no run
+   {
+      Command(&Serial, {0x64, 0x53, 1, 1, 0x00, 0xD4, 0x1C, 0xD4, 0, 0});
+      Loop();
+      const uint32_t h0 = WriteSnoopHot.head;
+      const uint8_t setup[] = {0x0F, 0xFF, 0x49};
+      uint32_t stamps[3];
+      for (int k = 0; k < 3; k++) { DmaWrite(0xD405 + k, setup[k]); stamps[k] = StartCycCnt; }
+      DmaWrite(0xC000, 0x99);                       // not watched
+      DmaWrite(0xD417, 0x03);
+      CHECK(((WriteSnoopHot.head - h0) & (SNOOP_RING - 1)) == 4);
+      for (int k = 0; k < 3; k++)
+      {
+         const snoop_ev_t &e = WriteSnoopHot.ring[(h0 + k) & (SNOOP_RING - 1)];
+         CHECK(e.addr == 0xD405 + k && e.data == setup[k] && e.stamp == stamps[k]);
+      }
+      CHECK(WriteSnoopHot.ring[(h0 + 3) & (SNOOP_RING - 1)].addr == 0xD417);
+      Loop(3);
+      Command(&Serial, {0x64, 0x53, 0});
+      CHECK(!WriteSnoopState.running);
+      const uint32_t h1 = WriteSnoopHot.head;
+      DmaWrite(0xD418, 0x0F);
+      CHECK(WriteSnoopHot.head == h1);
+   }
    // 7. batching: USB serial sends at most every 20 ms (each write is a USB transfer with interrupts off),
    //    TCP at once, and the start command's last byte sets the interval
    {
