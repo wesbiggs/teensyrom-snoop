@@ -7,7 +7,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 ## Rules
 * `core/` is C99 and must stay C++-clean (the firmware compiles it as C++). Every function is `SNOOP_COLD`
   (FLASHMEM on the Teensy: code defaults to RAM1 there, which is scarce). Only `snoop_isr_match` /
-  `snoop_isr_store` (inline), `WriteSnoopTap` and `WriteSnoopDmaTap` (called by upstream's `DMATransferISR`) run in the ISR; `snoop_hot_t` must stay in DTCM.
+  `snoop_isr_store` (inline) and `WriteSnoopTap` run in the ISR (never add anything to upstream's `DMATransferISR`: sn17/18); `snoop_hot_t` must stay in DTCM.
   Keep `SNOOP_BARRIER()` around the ring's head/tail updates (GCC moved the entry stores past head without it).
 * Keep the ISR hook a single byte-load test. After any change near it, check the `isrPHI2` prologue:
   `tools/armcheck/build.sh` prints the saved registers (stock: `{r3-r9, sl, fp, lr}`), CI prints the
@@ -135,7 +135,14 @@ only ~100 ns before phi2 falls (NTSC: re-latch at 430 ns + data hold 424 ns); ru
 byte's falling-edge latch, and so its R/W, address and data drive, late. It also ran on every DMA write, captured
 or not. 0.9.0.1-sn18r: the byte is passed one cycle late, after phi2 falls and before `DMAByte`, inside its
 `nS_DMABAWait` (200 ns); after `DMAByte` only `SnoopAt = StartCycCnt` (a DTCM load) and a register move remain
-(11 instructions to the falling-edge poll, upstream 9); the last byte goes after the loop. **In `DMATransferISR`,
-never add work between `DMAByte` returning and the next falling-edge poll.** Not yet on hardware.
+(11 instructions to the falling-edge poll, upstream 9); the last byte goes after the loop. **sn18r on hardware (owner):
+still crashed, even c64cast's `example:hello` (no SID writes at all).** Bisected with two test images: `sn16x` (sn16's
+code built the same way) and `sn18d` (sn18 exactly, hook compiled in, never called: same RAM1 addresses) both fine,
+so the calls themselves broke DMA, though each matched nothing and fit in the 200 ns on paper. **Put nothing in
+`DMATransferISR`.** 0.9.0.1-sn19r: the main loop reports each completed write transfer (`FinishDMA`, and
+`WriteC64Spans`' locked slices) to `WriteSnoopDmaWrote` (flash); `snoop_side_write` queues the watched bytes (256)
+and `snoop_poll` merges them by stamp. `isrPHI2`, `DMAByte`, `DMATransferISR` and `WriteSnoopTap` are
+instruction-for-instruction sn16's (GCC reorders RAM1 functions on any change; sn18d shows that is harmless).
+Not yet on hardware.
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.

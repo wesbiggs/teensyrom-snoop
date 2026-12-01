@@ -34,6 +34,9 @@ extern "C" {
 #ifndef SNOOP_RING
 #define SNOOP_RING         512    /* ISR ring entries, power of two (8 bytes each) */
 #endif
+#ifndef SNOOP_SIDE
+#define SNOOP_SIDE         256    /* writes the main loop queues itself (the TeensyROM's own DMA) per poll */
+#endif
 #ifndef SNOOP_FRAME_MAX
 #define SNOOP_FRAME_MAX    512    /* largest frame payload before COBS/CRC */
 #endif
@@ -191,6 +194,14 @@ typedef struct {
    uint32_t       audio_under;
    uint32_t       audio_trim;
 
+   /* Writes the main loop reports itself: the TeensyROM's own DMA, which isrPHI2 never sees (it hands the
+    * transfer to DMATransferISR and returns).  snoop_side_write queues them; snoop_poll merges them into the
+    * ring's order by stamp.  Not in the ISR: the ring has one producer, and any work inside the DMA transfer
+    * loop corrupted DMA on hardware (sn17, sn18).  Main loop only.  Lost ones count in STATUS dropped. */
+   snoop_ev_t     side[SNOOP_SIDE];
+   uint16_t       nside;
+   uint32_t       side_dropped;
+
    /* output FIFO */
    uint8_t        out[SNOOP_OUT_SIZE];
    uint32_t       out_head, out_tail;
@@ -219,6 +230,11 @@ void snoop_stop(snoop_t *s, uint8_t reason, uint32_t now_us, uint32_t now_stamp)
  * The glue must call it at least every 2^31 stamp ticks (3.5 s at 600 MHz).
  * Returns the number of events taken. */
 uint32_t snoop_poll(snoop_t *s, uint32_t now_us, uint32_t now_stamp);
+
+/* Main loop: writes it made itself to C64 addresses (a DMA transfer that has just completed): `len` bytes from
+ * `data`, to `addr` onwards, or all to `addr` when `fixed`, all stamped `stamp`.  Queues the watched ones for
+ * the next snoop_poll, which puts them in order among the ISR's by stamp.  Returns how many were queued. */
+uint32_t snoop_side_write(snoop_t *s, uint16_t addr, const uint8_t *data, uint32_t len, int fixed, uint32_t stamp);
 
 /* CPU probe, for phase 2 (an emulator in the main loop): how much of the CPU the interrupts leave.
  * Spins for window_cyc CPU cycles reading the cycle counter through cyc(); every gap between two reads

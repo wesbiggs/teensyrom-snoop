@@ -24,6 +24,8 @@ LIB.sim_crc16.argtypes = [ctypes.c_char_p, U32]
 LIB.sim_crc16.restype = ctypes.c_uint16
 LIB.sim_cobs.argtypes = [ctypes.c_char_p, U32, ctypes.c_char_p]
 LIB.sim_cobs.restype = U32
+LIB.sim_side.argtypes = [ctypes.c_uint16, ctypes.c_char_p, U32, ctypes.c_int, U32]
+LIB.sim_side.restype = U32
 LIB.sim_start.argtypes = [ctypes.POINTER(ctypes.c_uint16), ctypes.c_int, ctypes.c_int, U32, U32, U32, U32]
 
 CPU = 600_000_000
@@ -364,6 +366,56 @@ class Consumer(unittest.TestCase):
         self.assertEqual(st[-2].audio_text(), "dongle lowest  9.8 ms, underruns 3, trimmed 31.7 ms")
         self.assertEqual((st[-1].audio_low, st[-1].audio_under, st[-1].audio_trim), (sp.AUDIO_NONE, 0, 0))
         self.assertEqual(st[-1].audio_text(), "")
+
+
+class DmaWrites(unittest.TestCase):
+    """snoop_side_write: the TeensyROM's own DMA writes, reported by the main loop after the transfer."""
+
+    def consumed(self):
+        return [(LIB.sim_cons_t(i), LIB.sim_cons_ad(i) >> 8, LIB.sim_cons_ad(i) & 0xFF)
+                for i in range(LIB.sim_cons_n())]
+
+    def test_merged_by_stamp_among_the_isr_writes(self):
+        s = Sim([(0xD400, 0xD41C)], gap=0)
+        LIB.sim_consumer(1)
+        s.bus(0xD418, 0x0F, 10)
+        s.bus(0xD418, 0x0E, 100)                  # stored by the ISR before the main loop reports the DMA
+        self.assertEqual(LIB.sim_side(0xD405, bytes([0x0F, 0xFF, 0x49]), 3, 0, stamp_of(50)), 3)
+        s.poll(200)
+        s.bus(0xD418, 0x0D, 300)
+        s.stop(400)
+        self.assertEqual(self.consumed(), [(10, 0xD418, 0x0F), (50, 0xD405, 0x0F), (50, 0xD406, 0xFF),
+                                           (50, 0xD407, 0x49), (100, 0xD418, 0x0E), (300, 0xD418, 0x0D)])
+        self.assertEqual([(a, v) for _, a, v in s.writes()], [(a, v) for _, a, v in self.consumed()])
+        self.assertEqual(s.of(sp.Status)[-1].writes, 6)
+        LIB.sim_consumer(0)
+
+    def test_only_watched_bytes(self):
+        s = Sim([(0xD400, 0xD41C), (0xDE00, 0xDE00)], gap=0)
+        screen = bytes(range(256)) * 4
+        self.assertEqual(LIB.sim_side(0x0400, screen, 1000, 0, stamp_of(10)), 0)
+        span = bytes(range(0x40))                 # $D3F0-$D42F: $D400-$D41C watched
+        self.assertEqual(LIB.sim_side(0xD3F0, span, 0x40, 0, stamp_of(20)), 0x1D)
+        self.assertEqual(LIB.sim_side(0xD418, bytes([1, 2, 3]), 3, 1, stamp_of(30)), 3)   # fixed address
+        self.assertEqual(LIB.sim_side(0xDDFF, bytes([7, 8, 9]), 3, 0, stamp_of(40)), 1)
+        s.stop(100)
+        got = [(a, v) for _, a, v in s.writes()]
+        self.assertEqual(got, [(0xD400 + k, 0x10 + k) for k in range(0x1D)]
+                         + [(0xD418, 1), (0xD418, 2), (0xD418, 3), (0xDE00, 8)])
+
+    def test_nothing_without_a_run(self):
+        Sim([(0xD400, 0xD41C)]).stop(10)
+        self.assertEqual(LIB.sim_side(0xD418, b"\x0f", 1, 0, stamp_of(20)), 0)
+
+    def test_queue_full_counts_drops(self):
+        n = LIB.sim_side_size()
+        s = Sim([(0xD418, 0xD418)], gap=0)
+        self.assertEqual(LIB.sim_side(0xD418, bytes(n + 5), n + 5, 1, stamp_of(10)), n)
+        s.poll(20)
+        self.assertEqual(LIB.sim_side(0xD418, b"\x01", 1, 1, stamp_of(30)), 1)   # emptied by the poll
+        s.stop(40)
+        st = s.of(sp.Status)[-1]
+        self.assertEqual((st.dropped, st.writes), (5, n + 1))
 
 
 class Limits(unittest.TestCase):

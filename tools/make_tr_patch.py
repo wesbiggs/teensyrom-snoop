@@ -11,9 +11,10 @@ small edits that each assert on upstream's text:
   Teensy.ino       #include "WriteSnoop.h" before ISRs.c, WriteSnoopService() at the top of loop()
   ISRs.c           the tap, after the Kernal Replace snoop and before the PLA decode wait; and the
                    late-interrupt count at the end of the "late" branch (teensyrom-vdrive edits its top)
-  DMAControl.c     DMATransferISR hands each byte it wrote to WriteSnoopDmaTap (from sn17): the TeensyROM's
-                   own DMA writes (c64cast's SID setup) never reach isrPHI2's tap.  From sn18 one cycle late,
-                   after phi2 falls (sn17's call right after DMAByte overran phi2 falling and corrupted DMA)
+  DMAControl.c     FinishDMA and WriteC64Spans' locked slices report each completed write transfer to
+                   WriteSnoopDmaWrote, in the main loop (from sn19): the TeensyROM's own DMA writes (c64cast's
+                   SID setup) never reach isrPHI2's tap.  Nothing goes in DMATransferISR (sn17/18 did; it
+                   corrupted DMA on hardware)
   SerUSBIO.ino     token 0x6453 in ProcessCommand's always-available switch
   Flash/FXUtil.cpp the menu's firmware update masks IRQ_USBHS too before flash_move (from sn10): with an
                    audio dongle in, that interrupt runs flash code every 1 ms and faulted the copy
@@ -179,50 +180,31 @@ def main():
              "      #endif\n"
              "   }\n")
 
+        # teensyrom-snoop: the TeensyROM's own DMA writes, reported from the main loop once they have landed.  Never
+        # inside DMATransferISR: a call in its byte loop corrupted DMA on hardware even when it matched nothing (sn17/18).
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
-             "void DMATransferISR()\n{\n",
+             "FLASHMEM bool FinishDMA()\n{\n",
              "#ifdef FeatWriteSnoop\n"
-             "void WriteSnoopDmaTap(uint16_t Address, uint8_t Data, uint32_t Stamp); //teensyrom-snoop: WriteSnoop.h, included after this file\n"
+             "void WriteSnoopDmaWrote(uint16_t Address, const uint8_t *Data, uint32_t Length, bool Fixed); //teensyrom-snoop: WriteSnoop.ino\n"
              "#endif\n"
              "\n"
-             "void DMATransferISR()\n{\n")
-        # teensyrom-snoop captures the bytes this writes (isrPHI2's tap never sees them), one cycle late: the call
-        # goes in the nS_DMABAWait slack after phi2 falls.  Right after DMAByte (sn17) it overran phi2 falling.
+             "FLASHMEM bool FinishDMA()\n{\n")
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
-             "   while (DMA_Count != DMA_Length)\n",
+             "(DMA_RnW ? \"Read\":\"Write\"), DMA_StartAddr, DMA_StartAddr+DMA_Length-1, DMA_Length, DMACycleCount);\n"
+             "   return true;\n",
+             "(DMA_RnW ? \"Read\":\"Write\"), DMA_StartAddr, DMA_StartAddr+DMA_Length-1, DMA_Length, DMACycleCount);\n"
              "#ifdef FeatWriteSnoop\n"
-             "   //teensyrom-snoop: the byte DMAByte wrote last cycle and its stamp, passed on after phi2 falls\n"
-             "   const bool SnoopWr = !DMA_RnW;\n"
-             "   bool SnoopPend = false;\n"
-             "   uint32_t SnoopAt = 0;\n"
+             "   if (!DMA_RnW) WriteSnoopDmaWrote(DMA_StartAddr, DMA_Buffer, DMA_Length, DMA_FixC64Addr); //teensyrom-snoop: the capture sees it\n"
              "#endif\n"
-             "   while (DMA_Count != DMA_Length)\n")
+             "   return true;\n")
         edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
-             "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
-             "\n"
-             "      DMA_Count++;\n",
+             "            if (!WaitForDMAState(DMA_S_DisableReady, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Slice)))\n"
+             "               return false;\n",
+             "            if (!WaitForDMAState(DMA_S_DisableReady, DMA_HANDSHAKE_CEILING_mS + DMATransferCeilingmS(Slice)))\n"
+             "               return false;\n"
              "#ifdef FeatWriteSnoop\n"
-             "      //teensyrom-snoop: here, inside DMAByte's nS_DMABAWait; not after DMAByte, where phi2 falls ~100 nS later\n"
-             "      if (SnoopPend)\n"
-             "      {\n"
-             "         SnoopPend = false;\n"
-             "         WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);\n"
-             "      }\n"
-             "#endif\n"
-             "      if (!DMAByte(&DMA_Buffer[DMA_Count])) return;\n"
-             "#ifdef FeatWriteSnoop\n"
-             "      SnoopAt = StartCycCnt; //teensyrom-snoop: two register moves, nothing else before phi2 falls\n"
-             "      SnoopPend = SnoopWr;\n"
-             "#endif\n"
-             "\n"
-             "      DMA_Count++;\n")
-        edit(tree, f"{T}/MinimalBoot/Common/DMAControl.c",
-             "   DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;\n",
-             "#ifdef FeatWriteSnoop\n"
-             "   //teensyrom-snoop: the last byte; half a cycle is left before the next phi2 interrupt\n"
-             "   if (SnoopPend) WriteSnoopDmaTap(DMA_FixC64Addr ? DMA_StartAddr : DMA_StartAddr + DMA_Count - 1, DMA_Buffer[DMA_Count - 1], SnoopAt);\n"
-             "#endif\n"
-             "   DMA_State = DMA_AutoRun ? DMA_S_StartDisable : DMA_S_TransferComplete;\n")
+             "            WriteSnoopDmaWrote(Spans[Num].Addr + Done, Payload + *Landed, Slice, false); //teensyrom-snoop: the capture sees it\n"
+             "#endif\n")
 
         edit(tree, f"{T}/SerUSBIO.ino",
              "   #endif\n"

@@ -5,6 +5,18 @@
 
 #include "snoop/snoop.c"
 
+// The TeensyROM's own DMA writes (WriteC64Mem, WriteC64Spans: c64cast sets the SID up this way) never reach
+// WriteSnoopTap: isrPHI2 hands a running transfer to DMATransferISR and returns.  DMAControl.c calls this from
+// the main loop once a write transfer (or a locked slice) has completed; the watched bytes go into the stream,
+// stamped now, merged with the ISR's by snoop_poll.  Nothing is added inside the transfer: sn17 and sn18 called
+// a tap from DMATransferISR's byte loop, and even a call that matched nothing corrupted DMA on hardware (sn18d,
+// the same image with the call switched off, was fine).
+FLASHMEM void WriteSnoopDmaWrote(uint16_t Address, const uint8_t *Data, uint32_t Length, bool Fixed)
+{
+   if (!WriteSnoopState.running) return;
+   snoop_side_write(&WriteSnoopState, Address, Data, Length, Fixed, ARM_DWT_CYCCNT);
+}
+
 bool WriteSnoopReady = false;
 bool WriteSnoopDtrAtStart = false;   // a USB serial run whose host had DTR up: stop when it drops (port closed)
 // The running capture is the dongle's own, started by WriteSnoopAutoService: no channel, its frames dropped.

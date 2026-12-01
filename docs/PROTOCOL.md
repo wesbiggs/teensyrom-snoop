@@ -124,7 +124,10 @@ Once a second, on the status command, and before BYE.
 
 * `next_seq`: the seq the next WRITES frame will carry, so the host also sees frames lost at the tail.
 * `time`: C64 cycles since the start, now (it moves on with no writes too).
-* `dropped`: writes lost because the ISR ring (511 entries) was full, this run.
+* `dropped`: writes lost because the ISR ring (511 entries) was full, this run. From 0.9.0.1-sn19 also the TeensyROM's
+  own DMA writes that did not fit the main loop's queue (256 between two polls). Those writes (WriteC64Mem, WriteC64Spans:
+  c64cast's SID setup) are in the stream from sn19, stamped when the transfer completed (microseconds after the bytes
+  landed; the C64's CPU is halted meanwhile), in order with the C64's own writes.
 * `out_dropped`: frames lost because the output buffer (8 KB) was full, this run.
 * `ring_hiwater`: most writes waiting in the ring at once since the last STATUS.
 * `writes`: writes captured this run.

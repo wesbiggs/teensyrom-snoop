@@ -193,18 +193,6 @@ static void Cycle(uint16_t Address, bool R_Wn, uint8_t Data)
    if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 }
 
-// what DMATransferISR does with the patch, for one byte the TeensyROM writes: DMAByte's StartCycCnt of that
-// cycle is the stamp (the call itself comes a cycle later, after phi2 falls)
-static void DmaWrite(uint16_t Address, uint8_t Data)
-{
-   ARM_DWT_CYCCNT += 609;
-   StartCycCnt = ARM_DWT_CYCCNT;
-   const uint32_t at = StartCycCnt;
-   ARM_DWT_CYCCNT += 609;
-   StartCycCnt = ARM_DWT_CYCCNT;
-   WriteSnoopDmaTap(Address, Data, at);
-}
-
 // ProcessCommand: lead byte 0x64 then the token's second byte
 static void Command(Stream *ch, const std::vector<uint8_t> &bytes)
 {
@@ -339,30 +327,26 @@ int main()
    CHECK(WriteSnoopState.running);
    Command(&Serial, {0x64, 0x53, 0});
    CHECK(!WriteSnoopState.running);
-   // 6b. the TeensyROM's own DMA writes (c64cast's Mahoney setup): watched ones captured with the cycle they
-   //     were driven on, others ignored; nothing captured with no run
+   // 6b. the TeensyROM's own DMA writes (c64cast's Mahoney setup), reported by DMAControl.c's main-loop hook once
+   //     a transfer has landed: watched bytes join the stream in order with the ISR's, others and runless ones not
    {
       Command(&Serial, {0x64, 0x53, 1, 1, 0x00, 0xD4, 0x1C, 0xD4, 0, 0});
       Loop();
-      const uint32_t h0 = WriteSnoopHot.head;
+      const uint32_t w0 = WriteSnoopState.writes;
+      Cycle(0xD418, false, 0x0F);                   // before the transfer
       const uint8_t setup[] = {0x0F, 0xFF, 0x49};
-      uint32_t stamps[3];
-      for (int k = 0; k < 3; k++) { DmaWrite(0xD405 + k, setup[k]); stamps[k] = StartCycCnt - 609; }
-      DmaWrite(0xC000, 0x99);                       // not watched
-      DmaWrite(0xD417, 0x03);
-      CHECK(((WriteSnoopHot.head - h0) & (SNOOP_RING - 1)) == 4);
-      for (int k = 0; k < 3; k++)
-      {
-         const snoop_ev_t &e = WriteSnoopHot.ring[(h0 + k) & (SNOOP_RING - 1)];
-         CHECK(e.addr == 0xD405 + k && e.data == setup[k] && e.stamp == stamps[k]);
-      }
-      CHECK(WriteSnoopHot.ring[(h0 + 3) & (SNOOP_RING - 1)].addr == 0xD417);
-      Loop(3);
+      uint8_t screen[1000] = {0};
+      ARM_DWT_CYCCNT += 609 * 4;
+      WriteSnoopDmaWrote(0xD405, setup, 3, false);
+      WriteSnoopDmaWrote(0x0400, screen, sizeof screen, false);   // not watched
+      CHECK(WriteSnoopState.nside == 3);
+      Cycle(0xD418, false, 0x0E);                   // after it
+      Loop();
+      CHECK(WriteSnoopState.writes - w0 == 5 && WriteSnoopState.nside == 0);
       Command(&Serial, {0x64, 0x53, 0});
       CHECK(!WriteSnoopState.running);
-      const uint32_t h1 = WriteSnoopHot.head;
-      DmaWrite(0xD418, 0x0F);
-      CHECK(WriteSnoopHot.head == h1);
+      WriteSnoopDmaWrote(0xD418, setup, 1, true);
+      CHECK(WriteSnoopState.nside == 0);
    }
    // 7. batching: USB serial sends at most every 20 ms (each write is a USB transfer with interrupts off),
    //    TCP at once, and the start command's last byte sets the interval

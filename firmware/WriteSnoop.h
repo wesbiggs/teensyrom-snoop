@@ -23,16 +23,4 @@ FASTRUN __attribute__((noinline)) void WriteSnoopTap(uint16_t Address)
    snoop_isr_store(&WriteSnoopHot, Address, DataPortWaitRead(), StartCycCnt);
 }
 
-// The TeensyROM's own DMA writes (WriteC64Mem, WriteC64Spans: c64cast sets the SID up this way) never reach
-// the test above: isrPHI2 hands a running transfer to DMATransferISR and returns.  DMATransferISR (DMAControl.c,
-// included above this file, so it declares this) calls it in the same interrupt for each byte it wrote, with the
-// byte it drove and DMAByte's StartCycCnt from that cycle (`Stamp`).  It calls it one cycle late, just after phi2
-// falls, in the nS_DMABAWait (200 ns) DMAByte waits anyway: after DMAByte returns only ~100 ns are left before
-// phi2 falls, and sn17 called it there, made the next byte's falling-edge latch late and corrupted DMA writes.
-FASTRUN __attribute__((noinline)) void WriteSnoopDmaTap(uint16_t Address, uint8_t Data, uint32_t Stamp)
-{
-   if (!snoop_isr_match(&WriteSnoopHot, Address)) return;
-   snoop_isr_store(&WriteSnoopHot, Address, Data, Stamp);
-}
-
 #endif

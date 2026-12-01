@@ -213,7 +213,7 @@ SNOOP_COLD void snoop_status(snoop_t *s)
    p[n++] = SNOOP_F_STATUS;
    n += put_u16(p + n, s->seq);              /* next WRITES seq: the host sees frames lost at the tail too */
    n += put_varint(p + n, s->c64_time);
-   n += put_u32(p + n, s->hot->dropped);
+   n += put_u32(p + n, s->hot->dropped + s->side_dropped);
    n += put_u32(p + n, s->out_dropped);
    n += put_u16(p + n, (uint16_t)(s->ring_hiwater > 0xFFFF ? 0xFFFF : s->ring_hiwater));
    n += put_u32(p + n, s->writes);
@@ -294,6 +294,8 @@ SNOOP_COLD int snoop_start(snoop_t *s, const snoop_range_t *ranges, uint8_t nran
    s->len_at = 0;
    s->seq = 0;
    s->out_dropped = 0;
+   s->nside = 0;
+   s->side_dropped = 0;
    s->ring_hiwater = 0;
    s->writes = 0;
    s->probe_cyc = s->probe_free = s->probe_stall = 0;
@@ -326,6 +328,38 @@ SNOOP_COLD int snoop_start(snoop_t *s, const snoop_range_t *ranges, uint8_t nran
    return 0;
 }
 
+/* One write into the stream and to the consumer, at its stamp's time. */
+static SNOOP_COLD void take(snoop_t *s, const snoop_ev_t *e, uint32_t now_us)
+{
+   advance(s, e->stamp);
+   add_write(s, e->addr, e->data, s->c64_time, now_us);
+   if (s->on_write) s->on_write(s->on_write_ctx, s->c64_time, e->addr, e->data);
+}
+
+SNOOP_COLD uint32_t snoop_side_write(snoop_t *s, uint16_t addr, const uint8_t *data, uint32_t len, int fixed,
+                                     uint32_t stamp)
+{
+   if (!s->running) return 0;
+   uint32_t queued = 0;
+   for (uint32_t i = 0; i < len; i++)
+   {
+      const uint16_t a = fixed ? addr : (uint16_t)(addr + i);
+      if (!fixed && !s->hot->page[a >> 8])
+      {  /* skip the rest of an unwatched page */
+         i += 0xFFu - (a & 0xFFu);
+         continue;
+      }
+      if (!snoop_isr_match(s->hot, a)) continue;
+      if (s->nside == SNOOP_SIDE) { s->side_dropped++; continue; }
+      snoop_ev_t *e = &s->side[s->nside++];
+      e->stamp = stamp;
+      e->addr = a;
+      e->data = data[i];
+      queued++;
+   }
+   return queued;
+}
+
 SNOOP_COLD uint32_t snoop_poll(snoop_t *s, uint32_t now_us, uint32_t now_stamp)
 {
    if (!s->running) return 0;
@@ -336,17 +370,21 @@ SNOOP_COLD uint32_t snoop_poll(snoop_t *s, uint32_t now_us, uint32_t now_stamp)
    SNOOP_BARRIER();          /* no entry is read before head */
    const uint32_t used = (head - tail) & (SNOOP_RING - 1);
    if (used > s->ring_hiwater) s->ring_hiwater = used;
+   uint16_t side = 0;             /* the main loop's own writes, merged in by stamp */
    while (tail != head)
    {
       const snoop_ev_t e = hot->ring[tail];
       tail = (tail + 1) & (SNOOP_RING - 1);
       SNOOP_BARRIER();            /* the entry is copied before its slot is handed back */
       hot->tail = tail;
-      advance(s, e.stamp);
-      add_write(s, e.addr, e.data, s->c64_time, now_us);
-      if (s->on_write) s->on_write(s->on_write_ctx, s->c64_time, e.addr, e.data);
+      for (; side < s->nside && (int32_t)(s->side[side].stamp - e.stamp) <= 0; side++, taken++)
+         take(s, &s->side[side], now_us);
+      take(s, &e, now_us);
       taken++;
    }
+   /* the rest were queued after every write the ISR had stored by now */
+   for (; side < s->nside; side++, taken++) take(s, &s->side[side], now_us);
+   s->nside = 0;
    s->writes += taken;
    advance(s, now_stamp);
 

@@ -24,6 +24,13 @@ int sim_bus(uint16_t addr, uint8_t data, uint32_t stamp)
    return 1;
 }
 
+/* the main loop reporting a DMA transfer it made (snoop_side_write) */
+uint32_t sim_side(uint16_t addr, const uint8_t *data, uint32_t len, int fixed, uint32_t stamp)
+{
+   return snoop_side_write(&st, addr, data, len, fixed, stamp);
+}
+int sim_side_size(void) { return SNOOP_SIDE; }
+
 uint32_t sim_poll(uint32_t now_us, uint32_t stamp) { return snoop_poll(&st, now_us, stamp); }
 void sim_stop(int reason, uint32_t now_us, uint32_t stamp) { snoop_stop(&st, (uint8_t)reason, now_us, stamp); }
 void sim_status(void) { snoop_status(&st); }
