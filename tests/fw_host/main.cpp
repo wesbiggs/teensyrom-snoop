@@ -126,7 +126,17 @@ bool GetUInt(uint32_t *InVal, uint8_t NumBytes)
 #define SNOOP_AUDIO_STUB
 #include "../../firmware/usbhost/isoaudio.c"
 typedef void (*usbhost_iso_fill_t)(void *ctx, uint8_t *packet, uint32_t len);
-typedef struct { uint32_t frames, errors, missed, status, shift; uint8_t running; } usbhost_iso_stats_t;
+typedef struct { uint32_t frames, errors, missed, status, shift, len; uint8_t running; } usbhost_iso_stats_t;
+static int32_t TuneShift = -1;
+static uint32_t TuneLen = 0;
+static bool usbhost_iso_out_tune(int32_t shift, uint32_t len)
+{
+   if (shift > 5 || len > 256 || (len & 3)) return false;
+   if (shift >= 0 && (uint32_t)shift + isoaudio_splits(len ? len : 192) > 6) return false;
+   TuneShift = shift;
+   TuneLen = len;
+   return true;
+}
 class USBHost {};
 USBHost myusbHost;
 class USBAudioOut {
@@ -153,6 +163,7 @@ public:
       state.attached = state.streaming = true;
       state.vid = 0x0020; state.pid = 0x0B21; state.iface = 2; state.alt = 1; state.ep = 0x03; state.sync = 3;
       state.fu = 2; state.step = 7; state.vol_min = -45 * 256; state.vol_max = 0; state.unmuted = true;
+      state.iso.shift = 2; state.iso.len = 192; state.iso.running = 1;
    }
    void unplug() { state.attached = state.streaming = false; }
    std::vector<uint8_t> Frame()
@@ -394,7 +405,7 @@ int main()
       std::string t = Text(Au);
       CHECK(Au.out[0] == 0xCC && Au.out[1] == 0x64);
       CHECK(t.find("Snoop audio: tone 1000 Hz; 0020:0B21 interface 2 alt 1 ep 03, streaming; frames 0, errors 0, "
-                   "missed 0; volume 0.0 dB (-45.0..0.0), unmuted\n") != std::string::npos);
+                   "missed 0, uframe 2, 192 bytes; volume 0.0 dB (-45.0..0.0), unmuted\n") != std::string::npos);
       // one second of frames: 192 bytes each, left = right, 1000 Hz at -12 dBFS, the same as one continuous tone
       isoaudio_tone_t Ref;
       isoaudio_tone_init(&Ref, 1000, 48000, 8192);
@@ -448,6 +459,19 @@ int main()
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 7});                   // bad mode: refused, nothing changes
       CHECK(Au.out[0] == 0x7F && Au.out[1] == 0x9B && Text(Au).find("mode 0 silence, 1 tone, 2 report") != std::string::npos);
+      // 4 uframe frames: the hub test (0.9-sn15) hands both to the driver; FF is the least loaded microframe, 0 frames 48
+      Au.out.clear();
+      Command(&Au, {0x64, 0x53, 3, 4, 2, 47});
+      CHECK(Au.out[0] == 0xCC && Au.out[1] == 0x64 && TuneShift == 2 && TuneLen == 188);
+      CHECK(Text(Au).find("Snoop audio: silence; 0020:0B21") != std::string::npos);
+      Au.out.clear();
+      Command(&Au, {0x64, 0x53, 3, 4, 5, 0});            // 192 bytes take two splits: 5 and 6 is too late
+      CHECK(Au.out[0] == 0x7F && Au.out[1] == 0x9B && Text(Au).find("USB timing refused") != std::string::npos);
+      CHECK(TuneShift == 2 && TuneLen == 188);
+      Command(&Au, {0x64, 0x53, 3, 4, 5, 47});           // one split at 5 is fine
+      CHECK(TuneShift == 5 && TuneLen == 188);
+      Command(&Au, {0x64, 0x53, 3, 4, 0xFF, 0});         // back to the driver's own
+      CHECK(TuneShift == -1 && TuneLen == 0);
 #ifndef SNOOP_RESID_H
       Au.out.clear();
       Command(&Au, {0x64, 0x53, 3, 3, 10});               // the SID: refused without reSID, its byte still read

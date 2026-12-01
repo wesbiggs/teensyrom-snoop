@@ -318,7 +318,7 @@ index 0000000..ca0ddda
 +
 +#endif
 diff --git a/Source/Teensy/MinimalBoot/Common/USBHost_t36/ehci.cpp b/Source/Teensy/MinimalBoot/Common/USBHost_t36/ehci.cpp
-index 11cde9e..0989efb 100644
+index 11cde9e..f5f01e5 100644
 --- a/Source/Teensy/MinimalBoot/Common/USBHost_t36/ehci.cpp
 +++ b/Source/Teensy/MinimalBoot/Common/USBHost_t36/ehci.cpp
 @@ -23,6 +23,7 @@
@@ -361,7 +361,7 @@ index 11cde9e..0989efb 100644
  			while (node->periodic_interval >= interval) {
  				if (node == pipe) goto nextslot;
  				//print("  num ", num, HEX);
-@@ -1466,3 +1473,176 @@ void USBHost::delete_Pipe(Pipe_t *pipe)
+@@ -1466,3 +1473,199 @@ void USBHost::delete_Pipe(Pipe_t *pipe)
  }
  
  
@@ -405,9 +405,12 @@ index 11cde9e..0989efb 100644
 +	bool running;
 +} iso;
 +static usbhost_iso_stats_t iso_stats;
++static int32_t iso_force_shift = -1;   // usbhost_iso_out_tune: the start-split microframe (-1: the least loaded)
++static uint32_t iso_force_len = 0;     // ...and the packet length (0: the driver's)
 +
 +FLASHMEM bool usbhost_iso_out_start(Device_t *dev, uint32_t endpoint, uint32_t len, usbhost_iso_fill_t fill, void *ctx)
 +{
++	if (iso_force_len) len = iso_force_len;
 +	if (iso.running || dev == NULL || dev->speed != 0 || fill == NULL || len == 0 || len > ISO_BUF) return false;
 +	// bandwidth as allocate_interrupt_pipe_bandwidth() counts a full-speed OUT start-split: the payload
 +	// (up to 188 bytes each) with worst-case bit stuffing, plus overhead, in 32-byte units
@@ -415,7 +418,11 @@ index 11cde9e..0989efb 100644
 +	const uint32_t payload = len < ISOAUDIO_SSPLIT_MAX ? len : ISOAUDIO_SSPLIT_MAX;
 +	const uint32_t stime = (100 + 32 + ((payload * 76459) >> 16)) >> 5;
 +	uint32_t best_shift = 0, best_bandwidth = 0xFFFFFFFF;
-+	for (uint32_t shift = 0; shift + splits <= 6; shift++) {
++	// From microframe 1: a start-split in microframe 0 is lost when the packet takes two (192 bytes, begin + end) through
++	// a hub's TT (the owner's FE1.1s, 0.9.0.1-sn15: 0 silent, 1-4 play; one 188-byte split played at 0).  The root
++	// port's embedded TT took 0 as well; 1 suits both.
++	for (uint32_t shift = 1; shift + splits <= 6; shift++) {
++		if (iso_force_shift >= 0 && shift != (uint32_t)iso_force_shift) continue;
 +		uint32_t worst = 0;
 +		for (uint32_t i = 0; i < PERIODIC_LIST_SIZE; i++) {
 +			for (uint32_t k = 0; k < splits; k++) {
@@ -447,6 +454,7 @@ index 11cde9e..0989efb 100644
 +	iso.used = 0;
 +	memset(&iso_stats, 0, sizeof(iso_stats));
 +	iso_stats.shift = best_shift;
++	iso_stats.len = len;
 +	for (uint32_t i = 0; i < ISO_SLOTS; i++) {
 +		siTD_t *t = &iso_sitd[i];
 +		t->w[0] = periodictable[i];    // first in the slot: whatever was there follows it
@@ -487,6 +495,21 @@ index 11cde9e..0989efb 100644
 +		iso.dev = NULL;
 +	}
 +	if (irq_was_enabled) NVIC_ENABLE_IRQ(IRQ_USBHS);
++}
++
++FLASHMEM bool usbhost_iso_out_tune(int32_t shift, uint32_t len)
++{
++	if (shift > 5 || len > ISO_BUF || (len & 3)) return false;
++	if (shift >= 0 && (uint32_t)shift + isoaudio_splits(len ? len : 192) > 6) return false;
++	iso_force_shift = shift < 0 ? -1 : shift;
++	iso_force_len = len;
++	if (!iso.running) return true;
++	Device_t *dev = iso.dev;
++	const uint32_t ep = iso.ep;
++	const usbhost_iso_fill_t fill = iso.fill;
++	void *ctx = iso.ctx;
++	usbhost_iso_out_stop();
++	return usbhost_iso_out_start(dev, ep, len ? len : 192, fill, ctx);
 +}
 +
 +FLASHMEM void usbhost_iso_out_stats(usbhost_iso_stats_t *s)
@@ -1105,10 +1128,10 @@ index 0000000..c4f1188
 +#endif
 diff --git a/Source/Teensy/MinimalBoot/Common/USBHost_t36/isochronous.h b/Source/Teensy/MinimalBoot/Common/USBHost_t36/isochronous.h
 new file mode 100644
-index 0000000..4312461
+index 0000000..5de3be8
 --- /dev/null
 +++ b/Source/Teensy/MinimalBoot/Common/USBHost_t36/isochronous.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,49 @@
 +/* teensyrom-snoop: isochronous OUT for USBHost_t36 (phase 2 step 3, docs/USB-AUDIO.md in teensyrom-snoop).
 + *
 + * One stream at a time to a full-speed device: one packet every 1 ms frame, through siTDs (EHCI split
@@ -1135,6 +1158,7 @@ index 0000000..4312461
 +   uint32_t missed;     /* frames that went out with nothing queued: the refill came too late */
 +   uint32_t status;     /* the last flagged siTD status byte (0 when none) */
 +   uint32_t shift;      /* the microframe the start-splits begin in */
++   uint32_t len;        /* bytes a packet */
 +   uint8_t  running;
 +} usbhost_iso_stats_t;
 +
@@ -1144,6 +1168,11 @@ index 0000000..4312461
 +
 +/* Stop and unlink the siTDs (the driver's disconnect(), or any time: it masks the USBHS interrupt itself). */
 +void usbhost_iso_out_stop(void);
++
++/* A test of split timing through a hub's transaction translator: start-splits from microframe `shift` (0-5, -1 the
++ * least loaded from 1 on) and packets of `len` bytes (a multiple of 4, 0 the driver's own), from now on; a running stream
++ * restarts.  Returns false when the values do not fit, or the restart failed. */
++bool usbhost_iso_out_tune(int32_t shift, uint32_t len);
 +
 +/* A copy of the counters, for reports */
 +void usbhost_iso_out_stats(usbhost_iso_stats_t *s);
@@ -1236,10 +1265,10 @@ index 0000000..0555a91
 +#endif
 diff --git a/Source/Teensy/WriteSnoop.ino b/Source/Teensy/WriteSnoop.ino
 new file mode 100644
-index 0000000..8bc5a69
+index 0000000..f3a8c04
 --- /dev/null
 +++ b/Source/Teensy/WriteSnoop.ino
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,641 @@
 +// teensyrom-snoop: the main-loop half.  Command 0x6453 from the USB serial or TCP channel, and
 +// SnoopService() from loop().  Protocol: docs/PROTOCOL.md in teensyrom-snoop.
 +
@@ -1547,6 +1576,8 @@ index 0000000..8bc5a69
 +               i.vid, i.pid, i.iface, i.alt, i.ep,
 +               i.streaming ? PSTR("streaming") : i.step < 0 ? PSTR("failed") : PSTR("starting"),
 +               (unsigned long)i.iso.frames, (unsigned long)i.iso.errors, (unsigned long)i.iso.missed);
++   if (i.streaming) Out->printf(PSTR(", uframe %lu, %lu bytes%s"), (unsigned long)i.iso.shift, (unsigned long)i.iso.len,
++                                i.iso.running ? PSTR("") : PSTR(", stopped"));
 +   if (i.iso.errors) Out->printf(PSTR(" (last siTD status %02lX)"), (unsigned long)i.iso.status);
 +   if (i.fu)
 +   {
@@ -1601,18 +1632,33 @@ index 0000000..8bc5a69
 +}
 +#endif
 +
-+// 64 53 03 mode: 0 silence, 1 the test tone, 2 only report, 3 ms: the SID emulator with ms of buffer (0 = 10).
++// 64 53 03 mode: 0 silence, 1 the test tone, 2 only report, 3 ms: the SID emulator with ms of buffer (0 = 10),
++// 4 uframe frames: the USB timing test (below).
 +// The USB interrupt cannot be inside a source while this runs (it preempts the loop, not the other way round),
 +// so each source is set up while the pointer is elsewhere and switched in with one store.
 +FLASHMEM void SnoopAudioCommand()
 +{
-+   uint8_t Mode, Ms = 0;
++   uint8_t Mode, Ms = 0, Frames = 0;
 +   if (!SnoopGetByte(&Mode)) return;
 +   if (Mode == 3 && !SnoopGetByte(&Ms)) return;
-+   if (Mode > 3)
++   if (Mode == 4 && (!SnoopGetByte(&Ms) || !SnoopGetByte(&Frames))) return;
++   if (Mode > 4)
 +   {
 +      SendU16(FailToken);
-+      CmdChannel->printf(PSTR("Snoop audio: mode 0 silence, 1 tone, 2 report, 3 SID\n"));
++      CmdChannel->printf(PSTR("Snoop audio: mode 0 silence, 1 tone, 2 report, 3 SID, 4 USB timing\n"));
++      return;
++   }
++   if (Mode == 4)
++   {  // 64 53 03 04 uframe frames: the hub test (0.9-sn15): start-splits from microframe uframe (FF: the default),
++      // packets of `frames` stereo frames (0: 48); the stream restarts with them, and keeps them until changed or a restart
++      if (!usbhost_iso_out_tune(Ms == 0xFF ? -1 : (int32_t)Ms, (uint32_t)Frames * 4))
++      {
++         SendU16(FailToken);
++         CmdChannel->printf(PSTR("Snoop audio: USB timing refused (uframe 0-5 or FF, frames 0-64, both splits before uframe 6)\n"));
++         return;
++      }
++      SendU16(AckToken);
++      SnoopAudioReport(CmdChannel);
 +      return;
 +   }
 +#ifndef SNOOP_RESID_H
@@ -2243,7 +2289,7 @@ index 0000000..bb09183
 +}
 diff --git a/Source/Teensy/snoop/snoop.h b/Source/Teensy/snoop/snoop.h
 new file mode 100644
-index 0000000..9b22f46
+index 0000000..b1bbd69
 --- /dev/null
 +++ b/Source/Teensy/snoop/snoop.h
 @@ -0,0 +1,244 @@
@@ -2271,7 +2317,7 @@ index 0000000..9b22f46
 +extern "C" {
 +#endif
 +
-+#define SNOOP_PROTO_VERSION 8
++#define SNOOP_PROTO_VERSION 9
 +#define SNOOP_AUDIO_NONE    0xFFFF   /* STATUS audio_low: no packet of the emulator's samples since the last STATUS */
 +
 +#ifndef SNOOP_MAX_RANGES

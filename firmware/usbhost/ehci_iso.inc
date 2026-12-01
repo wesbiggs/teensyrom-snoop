@@ -40,9 +40,12 @@ static struct {
 	bool running;
 } iso;
 static usbhost_iso_stats_t iso_stats;
+static int32_t iso_force_shift = -1;   // usbhost_iso_out_tune: the start-split microframe (-1: the least loaded)
+static uint32_t iso_force_len = 0;     // ...and the packet length (0: the driver's)
 
 FLASHMEM bool usbhost_iso_out_start(Device_t *dev, uint32_t endpoint, uint32_t len, usbhost_iso_fill_t fill, void *ctx)
 {
+	if (iso_force_len) len = iso_force_len;
 	if (iso.running || dev == NULL || dev->speed != 0 || fill == NULL || len == 0 || len > ISO_BUF) return false;
 	// bandwidth as allocate_interrupt_pipe_bandwidth() counts a full-speed OUT start-split: the payload
 	// (up to 188 bytes each) with worst-case bit stuffing, plus overhead, in 32-byte units
@@ -50,7 +53,11 @@ FLASHMEM bool usbhost_iso_out_start(Device_t *dev, uint32_t endpoint, uint32_t l
 	const uint32_t payload = len < ISOAUDIO_SSPLIT_MAX ? len : ISOAUDIO_SSPLIT_MAX;
 	const uint32_t stime = (100 + 32 + ((payload * 76459) >> 16)) >> 5;
 	uint32_t best_shift = 0, best_bandwidth = 0xFFFFFFFF;
-	for (uint32_t shift = 0; shift + splits <= 6; shift++) {
+	// From microframe 1: a start-split in microframe 0 is lost when the packet takes two (192 bytes, begin + end) through
+	// a hub's TT (the owner's FE1.1s, 0.9.0.1-sn15: 0 silent, 1-4 play; one 188-byte split played at 0).  The root
+	// port's embedded TT took 0 as well; 1 suits both.
+	for (uint32_t shift = 1; shift + splits <= 6; shift++) {
+		if (iso_force_shift >= 0 && shift != (uint32_t)iso_force_shift) continue;
 		uint32_t worst = 0;
 		for (uint32_t i = 0; i < PERIODIC_LIST_SIZE; i++) {
 			for (uint32_t k = 0; k < splits; k++) {
@@ -82,6 +89,7 @@ FLASHMEM bool usbhost_iso_out_start(Device_t *dev, uint32_t endpoint, uint32_t l
 	iso.used = 0;
 	memset(&iso_stats, 0, sizeof(iso_stats));
 	iso_stats.shift = best_shift;
+	iso_stats.len = len;
 	for (uint32_t i = 0; i < ISO_SLOTS; i++) {
 		siTD_t *t = &iso_sitd[i];
 		t->w[0] = periodictable[i];    // first in the slot: whatever was there follows it
@@ -122,6 +130,21 @@ FLASHMEM void usbhost_iso_out_stop(void)
 		iso.dev = NULL;
 	}
 	if (irq_was_enabled) NVIC_ENABLE_IRQ(IRQ_USBHS);
+}
+
+FLASHMEM bool usbhost_iso_out_tune(int32_t shift, uint32_t len)
+{
+	if (shift > 5 || len > ISO_BUF || (len & 3)) return false;
+	if (shift >= 0 && (uint32_t)shift + isoaudio_splits(len ? len : 192) > 6) return false;
+	iso_force_shift = shift < 0 ? -1 : shift;
+	iso_force_len = len;
+	if (!iso.running) return true;
+	Device_t *dev = iso.dev;
+	const uint32_t ep = iso.ep;
+	const usbhost_iso_fill_t fill = iso.fill;
+	void *ctx = iso.ctx;
+	usbhost_iso_out_stop();
+	return usbhost_iso_out_start(dev, ep, len ? len : 192, fill, ctx);
 }
 
 FLASHMEM void usbhost_iso_out_stats(usbhost_iso_stats_t *s)

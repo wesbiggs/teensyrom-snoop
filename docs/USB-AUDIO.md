@@ -115,6 +115,11 @@ the emulator to each write's cycle and write the register. That is what `host/si
    split (begin/end) or the start microframe; a test with 188-byte packets and a chosen microframe would tell. **Parked**
    (owner): no hub for now. Whether sn8's silent run was on the hub is not known, so sn9's `SET_CUR` of the rate is
    not proven necessary (harmless either way).
+   **Solved in 0.9.0.1-sn15r (owner, 2026-11-30):** the FE1.1s plays the dongle from a Mac, so the hub can do it. sn15r's
+   test command (`trsnoop.py --usb-timing UFRAME[,FRAMES]`, audio mode 4) showed the cause: the driver put the two
+   start-splits in microframes 0 and 1 (the least loaded), and through the hub's TT a two-split packet starting in
+   microframe 0 is lost. Starting in microframes 1, 2, 3 or 4 it plays; one 188-byte split (47 frames) played even
+   from 0. The root port's embedded TT took microframe 0. The driver now picks from microframe 1 on: **on hardware (owner), works through the hub and directly.**
    **With Ms. Pac-Man (owner, 2026-11-09, sn9 without reSID, TCP, 179 s, tone on): no phi2 interrupt late by >250 ns
    (64914 small ones, ~360/s, as over TCP before the dongle), CPU free 42.1% (sn6: 43.3%, so ~1 point for the
    refill), no crash, the tone clean, and on port 2112 `frames 339705, errors 0, missed 0`.** The live player's

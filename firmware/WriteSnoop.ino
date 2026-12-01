@@ -305,6 +305,8 @@ FLASHMEM void SnoopAudioReport(Stream *Out)
                i.vid, i.pid, i.iface, i.alt, i.ep,
                i.streaming ? PSTR("streaming") : i.step < 0 ? PSTR("failed") : PSTR("starting"),
                (unsigned long)i.iso.frames, (unsigned long)i.iso.errors, (unsigned long)i.iso.missed);
+   if (i.streaming) Out->printf(PSTR(", uframe %lu, %lu bytes%s"), (unsigned long)i.iso.shift, (unsigned long)i.iso.len,
+                                i.iso.running ? PSTR("") : PSTR(", stopped"));
    if (i.iso.errors) Out->printf(PSTR(" (last siTD status %02lX)"), (unsigned long)i.iso.status);
    if (i.fu)
    {
@@ -359,18 +361,33 @@ FLASHMEM void SnoopAudioSid(uint8_t Ms)
 }
 #endif
 
-// 64 53 03 mode: 0 silence, 1 the test tone, 2 only report, 3 ms: the SID emulator with ms of buffer (0 = 10).
+// 64 53 03 mode: 0 silence, 1 the test tone, 2 only report, 3 ms: the SID emulator with ms of buffer (0 = 10),
+// 4 uframe frames: the USB timing test (below).
 // The USB interrupt cannot be inside a source while this runs (it preempts the loop, not the other way round),
 // so each source is set up while the pointer is elsewhere and switched in with one store.
 FLASHMEM void SnoopAudioCommand()
 {
-   uint8_t Mode, Ms = 0;
+   uint8_t Mode, Ms = 0, Frames = 0;
    if (!SnoopGetByte(&Mode)) return;
    if (Mode == 3 && !SnoopGetByte(&Ms)) return;
-   if (Mode > 3)
+   if (Mode == 4 && (!SnoopGetByte(&Ms) || !SnoopGetByte(&Frames))) return;
+   if (Mode > 4)
    {
       SendU16(FailToken);
-      CmdChannel->printf(PSTR("Snoop audio: mode 0 silence, 1 tone, 2 report, 3 SID\n"));
+      CmdChannel->printf(PSTR("Snoop audio: mode 0 silence, 1 tone, 2 report, 3 SID, 4 USB timing\n"));
+      return;
+   }
+   if (Mode == 4)
+   {  // 64 53 03 04 uframe frames: the hub test (0.9-sn15): start-splits from microframe uframe (FF: the default),
+      // packets of `frames` stereo frames (0: 48); the stream restarts with them, and keeps them until changed or a restart
+      if (!usbhost_iso_out_tune(Ms == 0xFF ? -1 : (int32_t)Ms, (uint32_t)Frames * 4))
+      {
+         SendU16(FailToken);
+         CmdChannel->printf(PSTR("Snoop audio: USB timing refused (uframe 0-5 or FF, frames 0-64, both splits before uframe 6)\n"));
+         return;
+      }
+      SendU16(AckToken);
+      SnoopAudioReport(CmdChannel);
       return;
    }
 #ifndef SNOOP_RESID_H

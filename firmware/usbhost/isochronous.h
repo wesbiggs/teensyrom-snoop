@@ -24,6 +24,7 @@ typedef struct {
    uint32_t missed;     /* frames that went out with nothing queued: the refill came too late */
    uint32_t status;     /* the last flagged siTD status byte (0 when none) */
    uint32_t shift;      /* the microframe the start-splits begin in */
+   uint32_t len;        /* bytes a packet */
    uint8_t  running;
 } usbhost_iso_stats_t;
 
@@ -33,6 +34,11 @@ bool usbhost_iso_out_start(Device_t *dev, uint32_t endpoint, uint32_t len, usbho
 
 /* Stop and unlink the siTDs (the driver's disconnect(), or any time: it masks the USBHS interrupt itself). */
 void usbhost_iso_out_stop(void);
+
+/* A test of split timing through a hub's transaction translator: start-splits from microframe `shift` (0-5, -1 the
+ * least loaded from 1 on) and packets of `len` bytes (a multiple of 4, 0 the driver's own), from now on; a running stream
+ * restarts.  Returns false when the values do not fit, or the restart failed. */
+bool usbhost_iso_out_tune(int32_t shift, uint32_t len);
 
 /* A copy of the counters, for reports */
 void usbhost_iso_out_stats(usbhost_iso_stats_t *s);

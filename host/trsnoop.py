@@ -175,6 +175,9 @@ def main():
                     help="what the USB audio dongle plays: as --tone, or sid: the TeensyROM's own SID emulator "
                     "(an image with reSID, 0.9-sn11r+) while a capture of $D400 runs (trsid.py --dongle starts both)")
     ap.add_argument("--audio-ms", type=int, default=0, help="--audio sid: the dongle's buffer, ms (0 = 10, 2-60)")
+    ap.add_argument("--usb-timing", metavar="UFRAME[,FRAMES]",
+                    help="hub test (0.9.0.1-sn15+): restart the dongle's stream with its start-splits from microframe "
+                    "UFRAME (0-5, or auto) and FRAMES stereo frames a packet (default 48; 47 = 188 bytes, one split)")
     a = ap.parse_args()
     if a.tone and a.audio:
         ap.error("--tone or --audio, not both")
@@ -190,6 +193,15 @@ def main():
         ch.close()
         sys.exit(0 if ok else 1)
 
+    if a.usb_timing:
+        uf, _, fr = a.usb_timing.partition(",")
+        ch.write(sp.usb_timing_command(None if uf == "auto" else int(uf), int(fr or 0)))
+        ok, rest = wait_ack(ch)
+        if ok:
+            print(read_line(ch, rest) or "(no report)")
+        if not ok or not (a.tone or a.audio or a.range):
+            ch.close()
+            sys.exit(0 if ok else 1)
     if a.tone or a.audio:
         ok = audio(ch, a.tone or a.audio, a.audio_ms)
         if not ok or not a.range:

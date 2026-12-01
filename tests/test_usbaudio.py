@@ -493,7 +493,7 @@ class Command(unittest.TestCase):
         import sys
         sys.path.insert(0, os.path.join(ROOT, "host"))
         import snoopproto as sp
-        self.assertEqual(sp.PROTO_VERSION, 8)
+        self.assertEqual(sp.PROTO_VERSION, 9)
         self.assertEqual(sp.audio_command(sp.AUDIO_TONE), bytes([0x64, 0x53, 3, 1]))
         self.assertEqual(sp.audio_command(sp.AUDIO_SILENCE), bytes([0x64, 0x53, 3, 0]))
         self.assertEqual(sp.audio_command(sp.AUDIO_REPORT), bytes([0x64, 0x53, 3, 2]))

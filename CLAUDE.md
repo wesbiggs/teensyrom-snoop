@@ -119,5 +119,8 @@ the stalls come with the .crt starting or during play, not the status queries; a
 0.9.0.1-sn14r: the dongle plays on its own (`SnoopAutoService`, `SnoopLocal`): while a USB audio device is attached and no
 host capture runs, a channel-less capture of `$D400-$D41C` feeds reSID to it; a host's start takes over, unplugging stops it,
 audio mode 0/1 switches it off until mode 3 (owner's request: no computer needed). **On hardware (owner, 2026-11-30): works.**
+0.9.0.1-sn15r (protocol 9): through the owner's FE1.1s hub, a 192-byte packet (two start-splits) starting in microframe 0
+is lost; microframes 1-4 play (owner, with the new test command `64 53 03 04 uframe frames`, `trsnoop.py --usb-timing`).
+The driver now starts at microframe 1. **On hardware (owner, 2026-11-30): works through the hub and directly.**
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.

@@ -22,7 +22,7 @@
 extern "C" {
 #endif
 
-#define SNOOP_PROTO_VERSION 8
+#define SNOOP_PROTO_VERSION 9
 #define SNOOP_AUDIO_NONE    0xFFFF   /* STATUS audio_low: no packet of the emulator's samples since the last STATUS */
 
 #ifndef SNOOP_MAX_RANGES

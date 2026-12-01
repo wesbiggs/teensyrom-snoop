@@ -7,7 +7,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-PROTO_VERSION = 8
+PROTO_VERSION = 9
 AUDIO_NONE = 0xFFFF   # STATUS audio_low: no packet of the emulator's samples since the last STATUS
 
 F_HELLO, F_WRITES, F_STATUS, F_BYE = 0x01, 0x02, 0x03, 0x04
@@ -19,6 +19,7 @@ CMD_SNOOP = 0x53            # token 0x6453 ('d' 'S')
 OP_STOP, OP_START, OP_STATUS, OP_AUDIO = 0, 1, 2, 3
 AUDIO_SILENCE, AUDIO_TONE, AUDIO_REPORT = 0, 1, 2   # OP_AUDIO's mode byte (version 6)
 AUDIO_SID = 3                                      # version 7: the on-Teensy SID emulator, then a buffer byte (ms)
+AUDIO_USB_TIMING = 4                               # version 9: the hub test, then uframe (0xFF auto) and frames (0 = 48)
 ACK = bytes([0xCC, 0x64])   # AckToken 0x64CC, sent low byte first
 FAIL = bytes([0x7F, 0x9B])  # FailToken 0x9B7F
 
@@ -325,6 +326,17 @@ def audio_command(mode: int, ms: int = 0) -> bytes:
             raise ValueError("ms 0-255")
         return bytes([CMD_LEAD, CMD_SNOOP, OP_AUDIO, mode, ms])
     return bytes([CMD_LEAD, CMD_SNOOP, OP_AUDIO, mode])
+
+
+def usb_timing_command(uframe: int | None, frames: int = 0) -> bytes:
+    """Version 9 (firmware 0.9.0.1-sn15): the dongle's stream restarts with its start-splits from microframe `uframe`
+    (0-5; None: the least loaded) and `frames` stereo frames a packet (0: 48; 47 = 188 bytes, one split).  A test of
+    a hub's transaction translator.  Answered like audio_command; refused (Fail) when the splits do not fit."""
+    if uframe is not None and not 0 <= uframe <= 5:
+        raise ValueError("uframe 0-5")
+    if not 0 <= frames <= 64:
+        raise ValueError("frames 0-64")
+    return bytes([CMD_LEAD, CMD_SNOOP, OP_AUDIO, AUDIO_USB_TIMING, 0xFF if uframe is None else uframe, frames])
 
 
 # ---- encoding (the firmware's side, for tests, fake devices and file conversion) ----------------

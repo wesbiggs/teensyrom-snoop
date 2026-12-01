@@ -1,4 +1,4 @@
-# teensyrom-snoop protocol (version 8)
+# teensyrom-snoop protocol (version 9)
 
 All multi-byte numbers are little-endian unless marked otherwise. `varint` is unsigned LEB128
 (7 bits per byte, low group first, high bit = more).
@@ -23,6 +23,7 @@ listens). The protocol on 6581 is the same; only the port is new, so the version
 | `64 53 02` | **status**: queue a STATUS frame now |
 | `64 53 03 mode` | **audio** (version 6, firmware 0.9-sn8+): what the USB audio dongle on the TeensyROM's host port plays. `mode` 0 silence, 1 the test tone (1 kHz sine, -12 dBFS, both channels), 2 no change. Answered with Ack and **one line of text** reporting the source and the dongle (below). Works with or without a capture running, on any channel; the tone plays until switched off or the TeensyROM restarts. |
 | `64 53 03 03 ms` | **audio: the SID** (version 7, an image with reSID, 0.9-sn11r+): the dongle plays the TeensyROM's own reSID, the emulator that runs while a capture of `$D400-$D41F` does, with `ms` (u8) of buffer between it and the USB frames (0 = 10; clamped to 2-60). Answered like the other modes. Without a capture the dongle holds its last sample (silence). From 0.9-sn14r the dongle also **plays on its own**: while a USB audio device is attached and no host capture runs, the TeensyROM runs a capture of `$D400-$D41C` with no channel (its frames are dropped) and the dongle plays it; a host's start takes over, and the next check (every 250 ms) starts it again once that run ends. Mode 0 or 1 switches this off until mode 3 or a restart; mode 3 switches it on again. The report says `playing on its own` while it runs. A build without reSID answers `7F 9B` and `Snoop audio: no SID emulator in this build ...` (the `ms` byte is still read). |
+| `64 53 03 04 uframe frames` | **audio: USB timing** (version 9, firmware 0.9.0.1-sn15+), a test of a hub's transaction translator: the dongle's stream restarts with its start-splits from microframe `uframe` (0-5; `FF` the least loaded from 1 on, the default) and `frames` stereo frames a packet (0 = 48, 192 bytes in two splits; 47 = 188 bytes, one split). The source is unchanged, so a tone plays about 2% low at 47. Kept until changed or a restart, a replug included. Answered with Ack and the report line, which now shows `uframe N, B bytes` while streaming; refused (`7F 9B` and a line) when the splits would not end before microframe 6. |
 
 Answer: `CC 64` (AckToken) or `7F 9B` (FailToken) followed by a text line (a refusal; the audio command's report
 after an Ack). The audio command refuses a `mode` above 3. The TeensyROM refuses
@@ -61,7 +62,7 @@ Snoop audio: silence; no USB audio device
   underrun (in sn11 they counted from when mode 3 was set, every capture's end included).
 
 The protocol on the stream is unchanged in versions 6 and 7: only the command is new (HELLO carries the version).
-Version 8 adds three fields to STATUS (below).
+Version 8 adds three fields to STATUS (below). Version 9 adds only audio mode 4 (the hub test).
 
 ## Stream (TeensyROM to host)
 
