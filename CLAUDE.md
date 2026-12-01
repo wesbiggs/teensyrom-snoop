@@ -42,6 +42,9 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 * `make demo` — WAVs of bundled tunes in `build/demo/` (capture -> wire -> reSIDfp, no hardware).
 * `make build/libsnoop.so` before running `tests/test_core.py` alone (ctypes loads it); `make test-audio` for `tests/test_usbaudio.py`.
 * `tools/armcheck/build.sh <3p> <TeensyROM> <name> [patches]` — ARM compile + isrPHI2 saved registers.
+* `tools/resid_dac_calibration.py [--model 6581] [--key KEY]` — c64cast's `$D418` DAC table computed from reSID
+  (`build/resid`), written to c64cast's calibration dir; `make test-dac` (`C64CAST=<checkout>` compares the fold with
+  c64cast's). The owner's C64 has no real SID, so a reSID table is the right one there; host only, no SNREV change.
 
 ## Status
 Builds with Teensyduino 1.61 in CI (the `firmware` job uploads the `.hex`; pjrc.com is not reachable from the cloud

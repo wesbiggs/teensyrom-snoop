@@ -72,7 +72,12 @@ TEENSYROM ?= ../../3p/TeensyROM
 test-e2e: build/libsnoop.so
 	TEENSYROM=$(TEENSYROM) $(PYTHON) -m unittest -v tests/test_e2e.py
 
-test: check-cxx test-core test-audio test-fw test-sid test-player test-e2e
+# c64cast's $D418 table computed from reSID (the reSID half skipped without build/resid;
+# C64CAST=<c64cast checkout> also compares the fold with c64cast's own)
+test-dac:
+	$(PYTHON) -m unittest -v tests/test_resid_dac.py
+
+test: check-cxx test-core test-audio test-fw test-sid test-player test-e2e test-dac
 
 # the live path in real time against tools/fake_tr.py (timing-dependent: not in make test)
 test-live: demo
@@ -89,4 +94,4 @@ demo: build/libsnoop.so
 clean:
 	rm -rf build
 
-.PHONY: all resid test-sid check-cxx test-core test-audio test-fw test-player test-e2e test test-live demo clean
+.PHONY: all resid test-sid check-cxx test-core test-audio test-fw test-player test-e2e test-dac test test-live demo clean

@@ -49,6 +49,13 @@ No TeensyROM to hand? `make demo` renders a few of the TeensyROM's bundled tunes
   * `make_tr_patch.py` regenerates the patch.
   * `sidtrace.py` turns a PSID into the write stream the TeensyROM would capture, with no hardware.
   * `armcheck/` is the ARM compile check.
+  * `resid_dac_calibration.py` writes a [c64cast](https://github.com/kfox/c64cast) `$D418` DAC calibration
+    computed from reSID (`resid_dac/levels.cpp`, built against `build/resid`), with no audio capture. It is for
+    a C64 whose only SID is the firmware's reSID: the table is wrong for a real chip. The default key is
+    `profile-resid6581` (`c64cast --dac-calibration-profile resid6581`); `--key tr-tcp-<host>-<port>` names
+    the file c64cast's `dac_curve = "auto"` picks for a TeensyROM on TCP. It needs firmware whose capture sees
+    the TeensyROM's DMA writes (c64cast writes its SID setup that way); up to sn16 it does not, and the table
+    sounds worse than c64cast's default.
 
 Cost on the bus: every write cycle loads one byte from the page map, and with nothing watched that is
 all it costs. A watched write waits until the data bus is valid (`nS_DataSetup`, 220 ns), as every IO1/IO2 write
@@ -179,6 +186,8 @@ of it.
   `tests/fw_host` also runs command `64 53 03` through the glue (packets of exactly 192 bytes, one continuous tone).
 * `tests/test_sidplay.py`: the renderer (pitch, sub-sample timing, stereo, 8580/NTSC) and the live
   player under late, jittery frames and 0.5 % sound-card drift.
+* `tests/test_resid_dac.py` (`make test-dac`): the c64cast table: the fold, the file, and reSID's levels
+  (with `build/resid`). `C64CAST=<c64cast checkout>` also compares the fold with c64cast's own.
 * `tests/test_e2e.py`: real tunes end to end (needs `pip install py65 pyresidfp numpy` and a TeensyROM checkout, `TEENSYROM=`).
 
 `make demo` writes WAVs of four bundled tunes to `build/demo/` through the whole host path.
