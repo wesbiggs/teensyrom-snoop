@@ -10,12 +10,12 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
   `snoop_isr_store` (inline) and `WriteSnoopTap` run in the ISR (never add anything to upstream's `DMATransferISR`: sn17/18); `snoop_hot_t` must stay in DTCM.
   Keep `SNOOP_BARRIER()` around the ring's head/tail updates (GCC moved the entry stores past head without it).
 * Keep the ISR hook a single byte-load test. After any change near it, check the `isrPHI2` prologue:
-  `tools/armcheck/build.sh` prints the saved registers (stock: `{r3-r9, sl, fp, lr}`), CI prints the
+  `tools/armcheck/build.sh` prints the saved registers (stock: `{r4-r9, sl, fp, lr}`), CI prints the
   Teensyduino build's disassembly. In teensyrom-vdrive one extra test in the snoop path made GCC save six
   registers on every cycle and corrupted bus reads.
 * After changing `core/` or `firmware/`, run `tools/make_tr_patch.py <TeensyROM checkout at firmware/UPSTREAM>`
   and commit the patch; CI fails when it is stale. Keep the hunks off the lines teensyrom-vdrive's patch edits
-  (both must apply in either order; check with `git apply` on a `git archive` tree).
+  (now `wesbiggs/teensyrom-tdrive`, pinned to its own TeensyROM commit: both must apply in either order there; check with `git apply` on a `git archive` tree).
 * In `.ino` files never write `(SomeFunction)` or `&SomeFunction` on a line that declares something, comments
   included: Arduino's prototype generator takes it for a function pointer and inserts every prototype above that line,
   ahead of the includes (sn14r: "variable or field 'SetMenu' declared void" in Teensy.ino; host tests don't see it).
@@ -48,7 +48,7 @@ Read `README.md` (status table, decisions) and `docs/PROTOCOL.md` first; `docs/U
 
 ## Status
 Builds with Teensyduino 1.61 in CI (the `firmware` job uploads the `.hex`; pjrc.com is not reachable from the cloud
-container, so build there or with `tools/armcheck`). Upstream base `3f55a87b` (0.9.0.1; from sn13, was `6518b966`, teensyrom-vdrive 0.9.0.45's). Upstream's own debug
+container, so build there or with `tools/armcheck`). Upstream base `6ea54544` (0.9.1, main on 2026-12-17; from sn21, was `3f55a87b` from sn13, `6518b966` before). Upstream's own debug
 tap (`DbgSnoopTap`, off by default) uses `SnoopHot`/`SnoopTap`/`Snoop*`: ours are `WriteSnoop*` (from sn16) so both build together.
 0.9.0.1-sn13r: the rebase onto `3f55a87b` (USBHost_t36 moved to `MinimalBoot/Common/`), built locally, not yet on hardware.
 **0.9-sn1 works on hardware** (owner, TCP and USB serial), but USB serial glitched cartridge games: every USB
@@ -152,3 +152,10 @@ last slice (one stamp for all of it). **Keep thread-mode work out of the locked 
 sounds little different from the 4-bit DAC: reSID 0.16's 6581 ladder gives only 58 distinct levels (4.58 effective bits).
 `tools/armcheck` unpacks under this repo's `build/`: the tree needs a repository of its own or `git apply` skips every
 file silently (fixed in sn3; it now fails when the patches change nothing). Its results before that were for stock trees.
+0.9.1-sn21r: the rebase onto `6ea54544` (0.9.1). Every anchor of `make_tr_patch.py` still matched; only hunk offsets moved.
+Upstream reworked `isrPHI2`: `nS_RWnReady` 143 -> 135 so the code between the address read and the select read (GPIO6 ->
+GPIO9, ~34 ns, now a precomputed `PLApropCyc` loop) has 43 ns before `nS_PLAprop`. Our tap's test sits in that stretch (as
+before): armcheck (GCC 13) shows +3 instructions on a read cycle, ~+8 on an unwatched write, the prologue unchanged
+(stock and snoop both `{r4-r9, sl, fp, lr}`). Upstream also added `fBusSnoopLate` (after the handlers; c64cast's
+`SampleStoreWatch` moved there from `fBusSnoop`) and bulk USB reads for DMA writes; `FinishDMA`/`WriteC64Spans` are
+still the only completed-write paths. Host-tested, armcheck-compiled; not yet on hardware.

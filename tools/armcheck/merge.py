@@ -4,7 +4,7 @@ import os, re, sys
 d = sys.argv[1]
 inos = ["Teensy.ino"] + sorted(f for f in os.listdir(d) if f.endswith(".ino") and f != "Teensy.ino")
 protos = []
-pat = re.compile(r'^((?:FLASHMEM |FASTRUN |static |inline )*[A-Za-z_][\w<>:]*[\s\*&]+[A-Za-z_]\w*\s*\([^;{)]*\))\s*(?://.*)?$')
+pat = re.compile(r'^((?:FLASHMEM |FASTRUN |static |inline |__attribute__\(\(\w+\)\) )*[A-Za-z_][\w<>:]*[\s\*&]+[A-Za-z_]\w*\s*\([^;{)]*\))\s*(?://.*)?$')
 body = []
 for f in inos:
     lines = open(os.path.join(d, f), encoding="latin-1").read().split("\n")

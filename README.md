@@ -147,20 +147,21 @@ and `host/trsid.py --tcp 127.0.0.1`.
 git clone https://github.com/SensoriumEmbedded/TeensyROM && cd TeensyROM
 git checkout $(cat ../teensyrom-snoop/firmware/UPSTREAM)
 git apply ../teensyrom-snoop/firmware/teensyrom-snoop.patch
-python3 ../teensyrom-snoop/tools/stamp_version.py .   # TRVersion 0.9.0.1 -> 0.9.0.1-sn14
+python3 ../teensyrom-snoop/tools/stamp_version.py .   # TRVersion 0.9.1 -> 0.9.1-sn21
 node tools/build-firmware.mjs --target tr-plus      # arduino-cli, teensy:avr@1.61.0, CRC32@2.0.1
 ```
 
-The stamp makes the build obvious: the TR menu's top line reads `TeensyROM+ v0.9.0.1-sn14`, and the hex is
-`TeensyROM+_0.9.0.1-sn14_full.hex`. The number is `firmware/SNREV`. The stamp is a separate step because
-teensyrom-vdrive's patch rewrites the same `TRVersion` line. To add teensyrom-vdrive as well, apply its patch
-too (either order), then stamp: its version replaces upstream's and gets the same suffix (`0.9.0.45-sn14` for 0.9.0.45, made on the old base).
+The stamp makes the build obvious: the TR menu's top line reads `TeensyROM+ v0.9.1-sn21`, and the hex is
+`TeensyROM+_0.9.1-sn21_full.hex`. The number is `firmware/SNREV`. The stamp is a separate step because
+teensyrom-tdrive's (formerly teensyrom-vdrive) patch rewrites the same `TRVersion` line. To add it as well, apply its patch
+too (either order), then stamp: its version replaces upstream's and gets the same suffix. Its patch is pinned to a commit of its own
+(`e165089`, not on upstream main) and does not apply to this base; the two patches apply together, in either order, on that commit.
 
 From sn8 the patch also adds a USB audio output driver to the vendored USBHost_t36 (`MinimalBoot/Common/USBHost_t36/` from sn13, upstream moved it there) (isochronous OUT in `ehci.cpp`,
 `USBAudioOut`, `isoaudio`); its sources are `firmware/usbhost/` here (docs/USB-AUDIO.md).
 
 The TeensyROM's host tools read the version with `v[\d.]+` (`tools/lib/trserial.mjs`), so they show the
-part before `-sn14` (`v0.9.0.1`). The menu, the serial banner and the file name show all of it.
+part before `-sn21` (`v0.9.1`). The menu, the serial banner and the file name show all of it.
 
 `tools/make_tr_patch.py /path/to/TeensyROM` regenerates the patch after a change to `core/` or
 `firmware/`. It works from `git archive HEAD` of that checkout and asserts on the upstream text it edits.
