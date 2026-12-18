@@ -1,4 +1,4 @@
-teensyrom-snoop patch for TeensyROM, made on upstream 3f55a87b by tools/make_tr_patch.py
+teensyrom-snoop patch for TeensyROM, made on upstream 6ea54544 by tools/make_tr_patch.py
 
 diff --git a/Source/Teensy/Flash/FXUtil.cpp b/Source/Teensy/Flash/FXUtil.cpp
 index dba1d74..a23b641 100644
@@ -17,7 +17,7 @@ index dba1d74..a23b641 100644
    flash_move( FLASH_BASE_ADDR, buffer_addr, hex.max-hex.min );
  
 diff --git a/Source/Teensy/MinimalBoot/Common/DMAControl.c b/Source/Teensy/MinimalBoot/Common/DMAControl.c
-index f7f8fc9..f001854 100644
+index 98ab8c4..0c84de1 100644
 --- a/Source/Teensy/MinimalBoot/Common/DMAControl.c
 +++ b/Source/Teensy/MinimalBoot/Common/DMAControl.c
 @@ -237,6 +237,10 @@ FLASHMEM void SetUpDMA(DMA_Trans_RnW RnW, uint16_t StartAddr, uint8_t *Buffer, u
@@ -41,7 +41,7 @@ index f7f8fc9..f001854 100644
     return true;
  }
  
-@@ -596,6 +603,10 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
+@@ -590,6 +597,10 @@ FLASHMEM bool WriteC64Spans(const C64Span *Spans, uint32_t Count, uint8_t *Paylo
              *Landed += Slice;
           }
        }
@@ -53,10 +53,10 @@ index f7f8fc9..f001854 100644
     }
  #endif
 diff --git a/Source/Teensy/MinimalBoot/Common/ISRs.c b/Source/Teensy/MinimalBoot/Common/ISRs.c
-index 31229b9..354b951 100644
+index 6d1f19c..4dfaf54 100644
 --- a/Source/Teensy/MinimalBoot/Common/ISRs.c
 +++ b/Source/Teensy/MinimalBoot/Common/ISRs.c
-@@ -168,6 +168,9 @@ FASTRUN void isrPHI2()
+@@ -232,6 +232,9 @@ FASTRUN void isrPHI2()
              if (BigBufCount < BigBufSize-1) BigBufCount++; //last entry is scratch, rewritten once full
           }
        #endif
@@ -65,8 +65,8 @@ index 31229b9..354b951 100644
 +      #endif
     }
     
-    SnoopTap_Entry(CycSinceLast);
-@@ -203,6 +206,12 @@ FASTRUN void isrPHI2()
+    DbgSnoopTap_Entry(CycSinceLast);
+@@ -273,6 +276,12 @@ FASTRUN void isrPHI2()
  #ifdef Fab04_GlobalKernalReplace
     if (fKernRepl != NULL) if (fKernRepl(Address, R_Wn)) return;
  #endif
@@ -77,10 +77,10 @@ index 31229b9..354b951 100644
 +   if (!R_Wn && WriteSnoopHot.page[Address >> 8]) WriteSnoopTap(Address);
 +#endif
     
-    WaitUntil_nS(nS_PLAprop);
+    while ((ARM_DWT_CYCCNT - StartCycCnt) < PLApropCyc);
     uint32_t GPIO_9 = ReadGPIO9; //Now read the derived signals
 diff --git a/Source/Teensy/MinimalBoot/Common/USBHost_t36/README.md b/Source/Teensy/MinimalBoot/Common/USBHost_t36/README.md
-index c2160e5..07aa046 100644
+index 026f0ea..eabfd6d 100644
 --- a/Source/Teensy/MinimalBoot/Common/USBHost_t36/README.md
 +++ b/Source/Teensy/MinimalBoot/Common/USBHost_t36/README.md
 @@ -29,6 +29,7 @@ The copy tracks tag `tr-pin-f943c4b` in the fork, [SensoriumEmbedded/USBHost_t36
@@ -1218,10 +1218,10 @@ index 0000000..5de3be8
 +
 +#endif
 diff --git a/Source/Teensy/SerUSBIO.ino b/Source/Teensy/SerUSBIO.ino
-index 4c4223f..bd3a628 100644
+index e01a665..ee63115 100644
 --- a/Source/Teensy/SerUSBIO.ino
 +++ b/Source/Teensy/SerUSBIO.ino
-@@ -612,6 +612,11 @@ FLASHMEM void ProcessCommand()
+@@ -637,6 +637,11 @@ FLASHMEM void ProcessCommand()
           SendU16(FailToken);
           CmdChannel->println(PSTR("No REU on this board"));
           return;
@@ -1234,10 +1234,10 @@ index 4c4223f..bd3a628 100644
        case ResetC64Token:   //Reset C64
           CmdChannel->println("Reset cmd received");  //UI looks for this string, do not change.
 diff --git a/Source/Teensy/Teensy.ino b/Source/Teensy/Teensy.ino
-index 6703f99..46b44b3 100644
+index 6236873..e1c0d87 100644
 --- a/Source/Teensy/Teensy.ino
 +++ b/Source/Teensy/Teensy.ino
-@@ -89,6 +89,7 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
+@@ -90,6 +90,7 @@ void (*fSpecialBtnChange)(bool Up_nDn);    //Pointer to function called when Spe
     EthernetClient tcpClient;
  #endif
  
@@ -1245,7 +1245,7 @@ index 6703f99..46b44b3 100644
  #include "MinimalBoot/Common/ISRs.c"
  extern "C" uint32_t set_arm_clock(uint32_t frequency);
  extern float tempmonGetTemp(void);
-@@ -271,6 +272,9 @@ void setup()
+@@ -273,6 +274,9 @@ void setup()
       
  void loop()
  {
@@ -1256,7 +1256,7 @@ index 6703f99..46b44b3 100644
     VidStdRecheckNow = false;
     if (NewVidStd != 0xff)
 diff --git a/Source/Teensy/TeensyROM.h b/Source/Teensy/TeensyROM.h
-index 6017d18..ac26c0a 100644
+index 5f629b0..76030e7 100644
 --- a/Source/Teensy/TeensyROM.h
 +++ b/Source/Teensy/TeensyROM.h
 @@ -33,6 +33,7 @@
