@@ -395,12 +395,31 @@ public:
         mix(out);
     }
 
+    // The same without sound: reSID clocks many cycles at once, about ten times as fast as resampling.
+    void jump_to(uint64_t t) {
+        while (!queue.empty() && queue.front().time <= t) {
+            Write w = queue.front();
+            queue.pop_front();
+            jump(w.time);
+            sids[w.sid]->write(w.reg, w.value);
+        }
+        jump(t);
+    }
+
+    int rate() const { return opt.rate; }
+
     uint32_t phi2 = PHI2_PAL;
     uint64_t cursor = 0;
     uint32_t late = 0, ignored = 0;
     std::deque<Write> queue;
 
 private:
+    void jump(uint64_t t) {
+        if (t <= cursor) return;
+        for (auto& s : sids) s->clock((reSID::cycle_count)(t - cursor));
+        cursor = t;
+    }
+
     void clock(uint64_t t) {
         if (t <= cursor) return;
         for (size_t i = 0; i < sids.size(); i++) {
@@ -614,20 +633,24 @@ class LivePlayer {
 public:
     const double AUTO_START = 0.06, AUTO_MIN = 0.015, AUTO_MAX = 0.5, AUTO_MARGIN = 0.010;
     const double AUTO_WINDOW = 6.0, AUTO_UP = 0.05, AUTO_DOWN = 0.010;
+    const double SETTLE = 1.0, SKIP = 0.1;
 
-    LivePlayer(const Options& o, double latency, double buffer)
-        : r(o), clock(PHI2_PAL), auto_latency(latency < 0), latency(latency < 0 ? AUTO_START : latency),
+    LivePlayer(const Options& o, double latency, double buffer, bool playing)
+        : playing(playing), r(o), clock(PHI2_PAL), auto_latency(latency < 0), latency(latency < 0 ? AUTO_START : latency),
           channels(o.stereo ? 2 : 1), target((size_t)(buffer * o.rate)), last(2, 0) {}
 
     void feed(const Frame& f) {
+        double wall = wall_seconds();                         // when it arrived, not when a render was done
         std::lock_guard<std::mutex> g(lock);
-        double wall = wall_seconds();
         if (f.type == F_HELLO) {
             r.push(f);
             clock = LiveClock(f.phi2);
             clock.seen(0, wall);
             fifo.clear();
             started = false;
+            // Making the SIDs (resample's tables) can take a while. What arrived meanwhile says nothing about the link.
+            delays.clear();
+            settle = wall_seconds() + SETTLE;
             return;
         }
         r.push(f);
@@ -641,6 +664,7 @@ public:
         } else {
             return;
         }
+        if (wall < settle) return;
         int64_t now = 0;
         clock.now(wall, now);
         delays.push_back({wall, std::max(0.0, (now - (double)oldest) / r.phi2)});
@@ -656,17 +680,19 @@ public:
         if (!clock.now(wall, now)) return;
         int64_t t = now - (int64_t)(latency * r.phi2);
         if (t <= (int64_t)r.cursor) return;
-        if ((t - (int64_t)r.cursor) > (int64_t)r.phi2) {      // a stall (or the start): jump, keep the state right
-            scratch.clear();
-            r.render_to(t - r.phi2 / 5, scratch);
-        }
+        // A stall (or the start): jump, keep the state right.  Playing, SKIP is enough for that: the sound card has
+        // run dry by then, and what is late now would stay late.
+        if (t - (int64_t)r.cursor > (int64_t)((playing ? SKIP : 1.0) * r.phi2))
+            r.jump_to(t - (int64_t)((playing ? (double)target / r.rate() : 0.2) * r.phi2));
         size_t before = fifo.size();
         r.render_to(t, fifo);
         if (fifo.size() > before && fifo.size() / channels >= target) started = true;
     }
 
     // n frames for the sound card, interleaved.  Holds the FIFO near `buffer` by taking one frame more
-    // or less per call (the C64's crystal against the sound card's: ~100 ppm).
+    // or less per call (the C64's crystal against the sound card's: ~100 ppm).  That takes minutes to work off
+    // what piles up while the computer can't keep up (at the start, for example), so SKIP seconds too much are
+    // left out at once: a short gap instead of sound that stays behind the picture.
     void fill(int16_t* out, size_t n) {
         std::lock_guard<std::mutex> g(lock);
         if (!started) {
@@ -674,6 +700,12 @@ public:
             return;
         }
         size_t have = fifo.size() / channels;
+        size_t most = target + (size_t)(SKIP * r.rate());
+        if (have > most) {
+            fifo.erase(fifo.begin(), fifo.begin() + (have - target) * channels);
+            skipped += have - target;
+            have = target;
+        }
         size_t want = n;
         if (have > target * 5 / 4) {
             want = n + 1;
@@ -699,11 +731,13 @@ public:
         fifo.clear();
     }
 
+    const bool playing;                             // on a sound card, not only recorded or served
     Renderer r;
     LiveClock clock;
     bool auto_latency;
     double latency;
     uint32_t underruns = 0, dropped = 0, repeated = 0;
+    uint64_t skipped = 0;                           // frames left out to catch up
     std::mutex lock;
 
 private:
@@ -725,9 +759,9 @@ private:
     }
 
     size_t channels, target;
-    std::vector<int16_t> fifo, scratch, last;
+    std::vector<int16_t> fifo, last;
     std::deque<std::pair<double, double>> delays;   // (wall, seconds a frame's oldest write had waited)
-    double last_adjust = -1;
+    double last_adjust = -1, settle = 0;
     bool started = false;
 };
 
@@ -1134,7 +1168,7 @@ int live(const LiveArgs& a, const Options& o) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
-    LivePlayer player(o, a.latency, a.buffer);
+    LivePlayer player(o, a.latency, a.buffer, a.play);
     int channels = o.stereo ? 2 : 1;
     std::vector<int16_t> recorded;
     std::mutex rec_lock;
@@ -1234,8 +1268,9 @@ int live(const LiveArgs& a, const Options& o) {
 
     printf("# latency %.0f ms%s, FIFO %.0f ms, sampling %s\n", player.latency * 1000,
            player.auto_latency ? " (automatic)" : "", a.buffer * 1000, sampling_name(o.sampling));
-    printf("# writes late %u, underruns %u, drift: dropped %u repeated %u, lost frames %u, bad frames %u\n",
-           player.r.late, player.underruns, player.dropped, player.repeated, lost, dec.bad_frames);
+    printf("# writes late %u, underruns %u, drift: dropped %u repeated %u, lost frames %u, bad frames %u, "
+           "skipped to catch up %.0f ms\n", player.r.late, player.underruns, player.dropped, player.repeated, lost,
+           dec.bad_frames, player.skipped * 1000.0 / o.rate);
     if (a.serve) printf("# listeners: %u, dropped for falling behind %u\n", server.served, server.dropped);
     if (have_status) {
         double secs = std::max((double)last_status.time / player.r.phi2, 1e-3);
